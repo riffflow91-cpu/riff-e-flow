@@ -295,58 +295,34 @@
     els.savedCount.textContent = Object.keys(state.savedMap).length;
   }
 
-  // JSONP helper para API do iTunes (funciona tanto em file:// quanto em localhost)
-  let jsonpSeq = 0;
-  function itunesSearch(term, limit = 10) {
-    return new Promise((resolve, reject) => {
-      const cbName = `__riffFlowCb_${Date.now()}_${++jsonpSeq}`;
-      const script = document.createElement('script');
-      let finished = false;
-
-      const cleanup = () => {
-        finished = true;
+  // Busca musical segura via /api/search (sem injecao JSONP; fallback para iTunes direto apenas em file://)
+  async function itunesSearch(term, limit = 10) {
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const params = new URLSearchParams({ q: term, limit: String(limit) });
+        const res = await fetch(`/api/search?${params.toString()}`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error('Falha na busca ao vivo');
+        const data = await res.json();
+        return data && Array.isArray(data.results) ? data.results : [];
+      } finally {
         clearTimeout(timer);
-        if (script.parentNode) script.parentNode.removeChild(script);
-        try {
-          delete window[cbName];
-        } catch {
-          window[cbName] = undefined;
-        }
-      };
+      }
+    }
 
-      const timer = setTimeout(() => {
-        if (!finished) {
-          cleanup();
-          reject(new Error('Tempo limite na busca ao vivo'));
-        }
-      }, 8000);
-
-      window[cbName] = (data) => {
-        if (!finished) {
-          cleanup();
-          resolve(data && Array.isArray(data.results) ? data.results : []);
-        }
-      };
-
-      script.onerror = () => {
-        if (!finished) {
-          cleanup();
-          reject(new Error('Sem conexão com a busca ao vivo'));
-        }
-      };
-
-      const params = new URLSearchParams({
-        term,
-        media: 'music',
-        entity: 'song',
-        country: 'BR',
-        limit: String(limit),
-        callback: cbName
-      });
-
-      script.src = `https://itunes.apple.com/search?${params.toString()}`;
-      document.head.appendChild(script);
+    // Fallback para visualizacao local via file://
+    const params = new URLSearchParams({
+      term,
+      media: 'music',
+      entity: 'song',
+      country: 'BR',
+      limit: String(limit)
     });
+    const res = await fetch(`https://itunes.apple.com/search?${params.toString()}`);
+    if (!res.ok) throw new Error('Sem conexão com a busca ao vivo');
+    const data = await res.json();
+    return data && Array.isArray(data.results) ? data.results : [];
   }
 
   function toHttps(url) {
