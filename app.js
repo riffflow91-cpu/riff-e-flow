@@ -1,11 +1,27 @@
 (() => {
   const STORAGE_KEY = 'riff_flow_saved_v1';
 
+  const curatedAliases = window.CURATED_SUBGENRE_ALIASES || {};
+  const baseCurated = (window.CURATED_TRACKS || []).map((t) => ({
+    ...t,
+    subgenre: curatedAliases[t.id] || t.subgenre
+  }));
+  const extraSurprise = (window.SURPRISE_TRACKS || []).map((t) => ({
+    ...t,
+    artwork: t.artwork || (t.youtubeId ? `https://i.ytimg.com/vi/${t.youtubeId}/hqdefault.jpg` : '')
+  }));
+  const allDiscoveryTracks = [...baseCurated, ...extraSurprise];
+  const subgenreGroups = window.SUBGENRE_GROUPS || [];
+  const totalSubgenres = subgenreGroups.reduce((acc, g) => acc + g.items.length, 0);
+
   const state = {
     view: 'explore', // 'explore' | 'saved'
-    genre: 'all',    // 'all' | 'rock' | 'rap'
+    genre: 'all',    // 'all' | 'rock' | 'rap' | 'fusion'
+    subgenre: '',    // '' = todos do genero ativo, ou nome exato de um dos 108 subgeneros
+    subgenreSearch: '',
     vibe: 'Todas',
-    tracks: window.CURATED_TRACKS.map((t) => ({ ...t })),
+    tracks: baseCurated,
+    surprisePool: allDiscoveryTracks,
     liveResults: [],
     liveQuery: '',
     savedMap: loadSaved(),
@@ -85,6 +101,16 @@
     heroSurpriseLabel: document.getElementById('heroSurpriseLabel'),
     heroOnlyRock: document.getElementById('heroOnlyRock'),
     heroOnlyRap: document.getElementById('heroOnlyRap'),
+    heroOnlyFusion: document.getElementById('heroOnlyFusion'),
+    toggleSubgenresBtn: document.getElementById('toggleSubgenresBtn'),
+    subgenreCountBadge: document.getElementById('subgenreCountBadge'),
+    activeSubgenreBar: document.getElementById('activeSubgenreBar'),
+    activeSubgenreName: document.getElementById('activeSubgenreName'),
+    clearSubgenreBtn: document.getElementById('clearSubgenreBtn'),
+    subgenrePanel: document.getElementById('subgenrePanel'),
+    subgenreSearchInput: document.getElementById('subgenreSearchInput'),
+    closeSubgenresBtn: document.getElementById('closeSubgenresBtn'),
+    subgenreGroups: document.getElementById('subgenreGroups'),
     quickChips: document.getElementById('quickChips'),
     spotlightCard: document.getElementById('spotlightCard'),
     liveSection: document.getElementById('liveSection'),
@@ -354,11 +380,23 @@
 
   function findTrackById(id) {
     return (
+      state.surprisePool.find((t) => t.id === id) ||
       state.tracks.find((t) => t.id === id) ||
       state.liveResults.find((t) => t.id === id) ||
       state.savedMap[id] ||
       null
     );
+  }
+
+  function trackMatchesGenre(track, genre) {
+    if (!track) return false;
+    if (genre === 'all') return true;
+    if (genre === 'fusion') {
+      return track.genre === 'fusion' ||
+        track.subgenre === 'Rap Metal' ||
+        track.subgenre === 'Skate Rap / Crossover';
+    }
+    return track.genre === genre;
   }
 
   // ===== Motor YouTube IFrame API (musica completa) =====
@@ -609,9 +647,14 @@
     if (curId && state.liveResults.some((t) => t.id === curId)) {
       return state.liveResults;
     }
+    if (curId && !state.tracks.some((t) => t.id === curId) && state.surprisePool.some((t) => t.id === curId)) {
+      const pool = state.surprisePool.filter((t) => trackMatchesGenre(t, state.genre));
+      if (pool.length > 1) return pool;
+    }
     const filtered = getFilteredTracks();
     if (filtered.length > 1) return filtered;
-    return state.tracks;
+    const genrePool = state.surprisePool.filter((t) => trackMatchesGenre(t, state.genre));
+    return genrePool.length ? genrePool : state.surprisePool;
   }
 
   function playAdjacentTrack(step = 1, isAutoAdvance = false) {
@@ -1067,11 +1110,24 @@
     renderAll();
   }
 
-  // Spotlight / Roleta
+  // Spotlight / Roleta — sorteia entre todos os 108 subgêneros (respeitando Rock, Rap, Fusões ou subgênero fixado)
   function pickSpotlight(autoPlay = false) {
-    const pool = state.tracks.filter((t) => state.genre === 'all' || t.genre === state.genre);
-    if (!pool.length) return;
+    let pool = state.surprisePool.filter((t) => trackMatchesGenre(t, state.genre));
+    if (state.subgenre) {
+      const subPool = state.surprisePool.filter((t) => t.subgenre === state.subgenre);
+      if (subPool.length) pool = subPool;
+    }
+    if (!pool.length) pool = state.surprisePool;
+
     const currentId = state.currentTrack ? state.currentTrack.id : null;
+
+    // Se o usuario fixou um subgenero com 1 faixa e ela ja esta tocando, dispara busca ao vivo por aquele subgenero
+    if (autoPlay && state.subgenre && pool.length === 1 && pool[0].id === currentId) {
+      runLiveSearch(state.subgenre);
+      showToast(`Buscando mais faixas de ${state.subgenre}...`);
+      return;
+    }
+
     let candidates = pool.filter((t) => t.id !== state.spotlightId && t.id !== currentId);
     if (!candidates.length) candidates = pool.filter((t) => t.id !== currentId);
     if (!candidates.length) candidates = pool;
@@ -1087,6 +1143,7 @@
     renderSpotlight();
 
     if (autoPlay) {
+      showToast(`Me Surpreenda (${chosen.subgenre}): ${chosen.artist} — ${chosen.title}`);
       playOrToggleTrack(chosen.id);
     } else if (!chosen.previewUrl || !chosen.artwork) {
       hydrateTrack(chosen).then(() => {
@@ -1096,13 +1153,19 @@
   }
 
   function renderSpotlight() {
-    const track = state.currentTrack || state.tracks.find((t) => t.id === state.spotlightId) || state.tracks[0];
+    const track = state.currentTrack || state.surprisePool.find((t) => t.id === state.spotlightId) || state.tracks[0];
     if (!track) return;
 
     const isSaved = Boolean(state.savedMap[track.id]);
     const isYoutubeLive = state.playbackEngine === 'youtube' && state.currentTrack && state.currentTrack.id === track.id;
     const isAudioLive = state.playbackEngine === 'audio' && state.currentTrack && state.currentTrack.id === track.id;
-    const genreLabel = track.genre === 'rock' ? 'Rock' : track.genre === 'rap' ? 'Rap' : (track.subgenre || 'Ao vivo');
+    const genreLabel = track.genre === 'rock'
+      ? 'Rock'
+      : track.genre === 'rap'
+        ? 'Rap'
+        : track.genre === 'fusion'
+          ? 'Fusão Rock + Rap'
+          : (track.subgenre || 'Ao vivo');
 
     // Atualiza o poster sem destruir #ytPlayerMount (preserva o iframe do YouTube)
     if (els.videoStageViewport) {
@@ -1131,7 +1194,7 @@
 
     if (els.stageHeader) {
       els.stageHeader.innerHTML = `
-        <span class="spotlight-tag">${isYoutubeLive ? '● Videoclipe no Ar' : isAudioLive ? '● Tocando Prévia' : '★ Palco de Clipes'} • ${escapeHtml(genreLabel)}</span>
+        <span class="spotlight-tag">${isYoutubeLive ? '● Videoclipe no Ar' : isAudioLive ? '● Tocando Prévia' : '★ Palco de Clipes'} • ${escapeHtml(genreLabel)}${track.subgenre ? ' — ' + escapeHtml(track.subgenre) : ''}</span>
         <button type="button" class="icon-btn" id="rerollSpotlightBtn">↻ Outro clipe</button>
       `;
     }
@@ -1173,8 +1236,12 @@
     if (state.view === 'saved') {
       return Object.values(state.savedMap);
     }
-    return state.tracks.filter((t) => {
-      const okGenre = state.genre === 'all' || t.genre === state.genre;
+    if (state.subgenre) {
+      return state.surprisePool.filter((t) => t.subgenre === state.subgenre);
+    }
+    const source = state.genre === 'fusion' ? state.surprisePool : state.tracks;
+    return source.filter((t) => {
+      const okGenre = trackMatchesGenre(t, state.genre);
       const okVibe = state.vibe === 'Todas' || t.vibe === state.vibe;
       return okGenre && okVibe;
     });
@@ -1191,7 +1258,13 @@
       ? `<img src="${escapeHtml(track.artwork)}" alt="${escapeHtml(track.title)}" loading="lazy" />`
       : `<div class="art-fallback" style="background: linear-gradient(135deg, ${c1}, ${c2});"><span class="art-initials">${escapeHtml(initialsOf(track.artist))}</span></div>`;
 
-    const pillLabel = track.genre === 'rock' ? 'Rock' : track.genre === 'rap' ? 'Rap' : track.subgenre;
+    const pillLabel = track.genre === 'rock'
+      ? 'Rock'
+      : track.genre === 'rap'
+        ? 'Rap'
+        : track.genre === 'fusion'
+          ? 'Fusão'
+          : track.subgenre;
     const playIcon = isLoading
       ? '<span style="font-size:0.78rem;font-weight:700;">...</span>'
       : isPlayingThis
@@ -1243,9 +1316,17 @@
     } else {
       els.heroSection.style.display = '';
       els.controlsBar.style.display = '';
-      const genreName = state.genre === 'rock' ? 'Rock' : state.genre === 'rap' ? 'Rap' : 'Rock & Rap';
+      const genreName = state.subgenre
+        ? state.subgenre
+        : state.genre === 'rock'
+          ? 'Rock'
+          : state.genre === 'rap'
+            ? 'Rap'
+            : state.genre === 'fusion'
+              ? 'Fusões Rock + Rap'
+              : 'Rock & Rap';
       els.catalogTitle.textContent = `Radar de ${genreName}`;
-      els.catalogSubtitle.textContent = `${list.length} ${list.length === 1 ? 'faixa encontrada' : 'faixas selecionadas'}${state.vibe !== 'Todas' ? ' • Vibe: ' + state.vibe : ''}`;
+      els.catalogSubtitle.textContent = `${list.length} ${list.length === 1 ? 'faixa encontrada' : 'faixas selecionadas'}${!state.subgenre && state.vibe !== 'Todas' ? ' • Vibe: ' + state.vibe : ''} • ${totalSubgenres} subgêneros no Me Surpreenda`;
     }
 
     if (!list.length) {
@@ -1298,6 +1379,44 @@
     els.quickChips.innerHTML = html;
   }
 
+  function renderSubgenrePanel() {
+    if (!els.subgenreGroups) return;
+    const q = normalizeText(state.subgenreSearch);
+    const filteredGroups = subgenreGroups
+      .filter((g) => state.genre === 'all' || g.genre === state.genre || q.length > 0)
+      .map((g) => ({
+        ...g,
+        items: q
+          ? g.items.filter((name) => normalizeText(name).includes(q) || normalizeText(g.title).includes(q))
+          : g.items
+      }))
+      .filter((g) => g.items.length > 0);
+
+    if (!filteredGroups.length) {
+      els.subgenreGroups.innerHTML = '<div class="empty-state">Nenhum subgênero encontrado para esse termo.</div>';
+      return;
+    }
+
+    els.subgenreGroups.innerHTML = filteredGroups.map((g) => `
+      <div class="subgenre-group">
+        <div class="subgenre-group-title ${g.genre}">
+          <span>${escapeHtml(g.title)}</span>
+          <span class="badge-count">${g.items.length}</span>
+        </div>
+        <div class="subgenre-chip-list">
+          ${g.items.map((name) => `
+            <button
+              type="button"
+              class="subgenre-chip ${g.genre} ${state.subgenre === name ? 'active' : ''}"
+              data-subgenre="${escapeHtml(name)}"
+              data-subgenre-macro="${escapeHtml(g.genre)}"
+            >${escapeHtml(name)}</button>
+          `).join('')}
+        </div>
+      </div>
+    `).join('');
+  }
+
   function syncGenreTabs() {
     document.querySelectorAll('.genre-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.genre === state.genre);
@@ -1312,13 +1431,30 @@
       els.heroOnlyRap.classList.toggle('active-rap', isRap);
       els.heroOnlyRap.setAttribute('aria-pressed', isRap ? 'true' : 'false');
     }
-    if (els.heroSurpriseLabel) {
-      els.heroSurpriseLabel.textContent = state.genre === 'rock'
-        ? 'Me Surpreenda • Rock'
-        : state.genre === 'rap'
-          ? 'Me Surpreenda • Rap'
-          : 'Me Surpreenda';
+    if (els.heroOnlyFusion) {
+      const isFusion = state.genre === 'fusion';
+      els.heroOnlyFusion.classList.toggle('active-fusion', isFusion);
+      els.heroOnlyFusion.setAttribute('aria-pressed', isFusion ? 'true' : 'false');
     }
+    if (els.activeSubgenreBar && els.activeSubgenreName) {
+      els.activeSubgenreBar.hidden = !state.subgenre;
+      els.activeSubgenreName.textContent = state.subgenre;
+    }
+    if (els.heroSurpriseLabel) {
+      if (state.subgenre) {
+        const shortSub = state.subgenre.length > 22 ? state.subgenre.slice(0, 21) + '…' : state.subgenre;
+        els.heroSurpriseLabel.textContent = `Me Surpreenda • ${shortSub}`;
+      } else {
+        els.heroSurpriseLabel.textContent = state.genre === 'rock'
+          ? 'Me Surpreenda • Rock'
+          : state.genre === 'rap'
+            ? 'Me Surpreenda • Rap'
+            : state.genre === 'fusion'
+              ? 'Me Surpreenda • Fusões'
+              : 'Me Surpreenda';
+      }
+    }
+    renderSubgenrePanel();
   }
 
   function renderAll() {
@@ -1452,23 +1588,93 @@
   els.heroSurpriseBtn.addEventListener('click', () => pickSpotlight(true));
 
   els.heroOnlyRock.addEventListener('click', () => {
+    state.subgenre = '';
     state.genre = state.genre === 'rock' ? 'all' : 'rock';
     syncGenreTabs();
     if (!state.currentTrack) pickSpotlight(false);
     renderCatalog();
-    showToast(state.genre === 'rock' ? 'Modo Só Rock ativado — Me Surpreenda tocará apenas Rock.' : 'Modo Rock & Rap ativado.');
+    showToast(state.genre === 'rock' ? 'Modo Só Rock ativado — 57 subgêneros no Me Surpreenda.' : `Modo Completo ativado (${totalSubgenres} subgêneros).`);
   });
 
   els.heroOnlyRap.addEventListener('click', () => {
+    state.subgenre = '';
     state.genre = state.genre === 'rap' ? 'all' : 'rap';
     syncGenreTabs();
     if (!state.currentTrack) pickSpotlight(false);
     renderCatalog();
-    showToast(state.genre === 'rap' ? 'Modo Só Rap ativado — Me Surpreenda tocará apenas Rap.' : 'Modo Rock & Rap ativado.');
+    showToast(state.genre === 'rap' ? 'Modo Só Rap ativado — 42 subgêneros no Me Surpreenda.' : `Modo Completo ativado (${totalSubgenres} subgêneros).`);
   });
+
+  if (els.heroOnlyFusion) {
+    els.heroOnlyFusion.addEventListener('click', () => {
+      state.subgenre = '';
+      state.genre = state.genre === 'fusion' ? 'all' : 'fusion';
+      syncGenreTabs();
+      if (!state.currentTrack) pickSpotlight(false);
+      renderCatalog();
+      showToast(state.genre === 'fusion' ? 'Modo Fusões ativado — 9 subgêneros Rock + Rap no Me Surpreenda.' : `Modo Completo ativado (${totalSubgenres} subgêneros).`);
+    });
+  }
+
+  function setSubgenrePanelOpen(open) {
+    if (!els.subgenrePanel || !els.toggleSubgenresBtn) return;
+    els.subgenrePanel.hidden = !open;
+    els.toggleSubgenresBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      renderSubgenrePanel();
+    }
+  }
+
+  if (els.toggleSubgenresBtn) {
+    els.toggleSubgenresBtn.addEventListener('click', () => {
+      setSubgenrePanelOpen(els.subgenrePanel.hidden);
+    });
+  }
+
+  if (els.closeSubgenresBtn) {
+    els.closeSubgenresBtn.addEventListener('click', () => setSubgenrePanelOpen(false));
+  }
+
+  if (els.clearSubgenreBtn) {
+    els.clearSubgenreBtn.addEventListener('click', () => {
+      state.subgenre = '';
+      syncGenreTabs();
+      renderCatalog();
+      showToast('Subgênero limpo — Me Surpreenda sorteando todos novamente.');
+    });
+  }
+
+  if (els.subgenreSearchInput) {
+    els.subgenreSearchInput.addEventListener('input', (e) => {
+      state.subgenreSearch = e.target.value;
+      renderSubgenrePanel();
+    });
+  }
+
+  if (els.subgenreGroups) {
+    els.subgenreGroups.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-subgenre]');
+      if (!chip) return;
+      const chosenSub = chip.dataset.subgenre;
+      const macro = chip.dataset.subgenreMacro || 'all';
+      if (state.subgenre === chosenSub) {
+        state.subgenre = '';
+        syncGenreTabs();
+        renderCatalog();
+        showToast('Subgênero desmarcado.');
+        return;
+      }
+      state.subgenre = chosenSub;
+      state.genre = macro;
+      syncGenreTabs();
+      renderCatalog();
+      pickSpotlight(true);
+    });
+  }
 
   document.querySelectorAll('.genre-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
+      state.subgenre = '';
       state.genre = btn.dataset.genre;
       syncGenreTabs();
       renderCatalog();
@@ -1634,9 +1840,11 @@
   });
 
   // Inicialização
+  if (els.subgenreCountBadge) els.subgenreCountBadge.textContent = String(totalSubgenres);
   persistSaved();
   renderQuickChips();
   renderVibeFilters();
+  syncGenreTabs();
   pickSpotlight(false);
   renderCatalog();
   hydrateVisibleCovers();

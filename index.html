@@ -76,6 +76,15 @@
           </button>
           <button type="button" class="btn-secondary" id="heroOnlyRock" aria-pressed="false">Só Rock</button>
           <button type="button" class="btn-secondary" id="heroOnlyRap" aria-pressed="false">Só Rap</button>
+          <button type="button" class="btn-secondary" id="heroOnlyFusion" aria-pressed="false">Fusões</button>
+          <button type="button" class="btn-secondary subgenre-toggle-btn" id="toggleSubgenresBtn" aria-expanded="false">
+            Subgêneros <span class="badge-count" id="subgenreCountBadge">107</span> ▾
+          </button>
+        </div>
+
+        <div class="active-subgenre-bar" id="activeSubgenreBar" hidden>
+          <span>Subgênero ativo no Me Surpreenda: <strong id="activeSubgenreName"></strong></span>
+          <button type="button" class="nudge-btn" id="clearSubgenreBtn">✕ Voltar para todos</button>
         </div>
 
         <div class="quick-chips" id="quickChips">
@@ -105,6 +114,27 @@
       </aside>
     </section>
 
+    <!-- Painel Expansível de Subgêneros (107 estilos para Me Surpreenda) -->
+    <section class="subgenre-panel" id="subgenrePanel" hidden aria-label="Explorar todos os subgêneros">
+      <div class="subgenre-panel-head">
+        <div>
+          <h2>Todos os Subgêneros do Me Surpreenda</h2>
+          <p class="section-subtitle">Clique em qualquer estilo para tocar agora e focar o Me Surpreenda nele — ou deixe em "Todos" para sortear entre os 107 estilos.</p>
+        </div>
+        <div class="subgenre-panel-tools">
+          <input
+            type="search"
+            id="subgenreSearchInput"
+            class="subgenre-search-input"
+            placeholder="Filtrar subgênero (ex: Shoegaze, Boom Bap, Nu Metal, Phonk, Manguebeat...)"
+            autocomplete="off"
+          />
+          <button type="button" class="btn-secondary" id="closeSubgenresBtn">Fechar</button>
+        </div>
+      </div>
+      <div class="subgenre-groups" id="subgenreGroups"></div>
+    </section>
+
     <!-- Resultados de Busca ao Vivo -->
     <section class="live-section" id="liveSection" hidden>
       <div class="section-head">
@@ -123,6 +153,7 @@
         <button type="button" class="genre-tab active" data-genre="all">Tudo</button>
         <button type="button" class="genre-tab" data-genre="rock">Rock</button>
         <button type="button" class="genre-tab" data-genre="rap">Rap</button>
+        <button type="button" class="genre-tab" data-genre="fusion">Fusões</button>
       </div>
       <div class="vibe-filters" id="vibeFilters" aria-label="Filtrar por vibe"></div>
     </section>
@@ -259,6 +290,7 @@
 
   <script src="https://www.youtube.com/iframe_api"></script>
   <script src="data.js"></script>
+  <script src="genres.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
