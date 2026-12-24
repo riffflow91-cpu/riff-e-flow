@@ -83,8 +83,25 @@
         </div>
       </div>
 
-      <aside class="spotlight-card" id="spotlightCard" aria-live="polite">
-        <!-- Preenchido via JS -->
+      <aside class="spotlight-card video-stage-card" id="spotlightCard" aria-live="polite">
+        <div class="spotlight-header" id="stageHeader"></div>
+        <div class="video-stage-viewport" id="videoStageViewport">
+          <div class="yt-stage-frame" id="ytStageFrame">
+            <div id="ytPlayerMount"></div>
+          </div>
+          <button type="button" class="stage-poster" id="stagePoster" aria-label="Reproduzir videoclipe">
+            <img id="stagePosterImg" src="" alt="" />
+            <div class="stage-poster-scrim">
+              <span class="stage-play-circle" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                </svg>
+              </span>
+              <span class="stage-poster-label" id="stagePosterLabel">Assistir videoclipe completo</span>
+            </div>
+          </button>
+        </div>
+        <div class="stage-footer" id="stageFooter"></div>
       </aside>
     </section>
 
@@ -121,17 +138,6 @@
       <div class="track-grid" id="trackGrid"></div>
     </section>
   </main>
-
-  <!-- Mini-Player Integrado do YouTube (faixa completa) -->
-  <aside class="yt-dock" id="ytDock" aria-label="Player integrado do YouTube" aria-hidden="true">
-    <div class="yt-dock-bar">
-      <span class="yt-dock-label">● YouTube • Faixa Completa</span>
-      <button type="button" class="nudge-btn" id="ytToggleSizeBtn" title="Minimizar ou expandir vídeo">Ocultar vídeo</button>
-    </div>
-    <div class="yt-frame-shell" id="ytFrameShell">
-      <div id="ytPlayerMount"></div>
-    </div>
-  </aside>
 
   <!-- Painel de Letra -->
   <aside class="lyrics-drawer" id="lyricsDrawer" aria-label="Letra da música" aria-hidden="true">
@@ -230,6 +236,9 @@
           <span></span><span></span><span></span>
         </div>
         <input type="range" min="0" max="1" step="0.05" value="0.8" class="volume-slider" id="volumeSlider" aria-label="Volume" />
+        <button type="button" class="icon-btn" id="playerVideoJumpBtn" hidden title="Ir para o videoclipe">
+          Clipe ↑
+        </button>
         <button type="button" class="icon-btn player-lyrics-btn" id="playerLyricsBtn" disabled aria-expanded="false">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 6h16"></path>

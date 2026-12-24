@@ -110,9 +110,14 @@
     volumeSlider: document.getElementById('volumeSlider'),
     eqBars: document.getElementById('eqBars'),
     playerLyricsBtn: document.getElementById('playerLyricsBtn'),
+    playerVideoJumpBtn: document.getElementById('playerVideoJumpBtn'),
     playerYtLink: document.getElementById('playerYtLink'),
-    ytDock: document.getElementById('ytDock'),
-    ytToggleSizeBtn: document.getElementById('ytToggleSizeBtn'),
+    stageHeader: document.getElementById('stageHeader'),
+    videoStageViewport: document.getElementById('videoStageViewport'),
+    stagePoster: document.getElementById('stagePoster'),
+    stagePosterImg: document.getElementById('stagePosterImg'),
+    stagePosterLabel: document.getElementById('stagePosterLabel'),
+    stageFooter: document.getElementById('stageFooter'),
     lyricsDrawer: document.getElementById('lyricsDrawer'),
     lyricsTitle: document.getElementById('lyricsTitle'),
     lyricsArtist: document.getElementById('lyricsArtist'),
@@ -384,8 +389,12 @@
   }
 
   function setYtDockVisible(visible) {
-    els.ytDock.classList.toggle('active', Boolean(visible));
-    els.ytDock.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    if (els.videoStageViewport) {
+      els.videoStageViewport.classList.toggle('is-youtube-live', Boolean(visible));
+    }
+    if (els.playerVideoJumpBtn) {
+      els.playerVideoJumpBtn.hidden = !visible;
+    }
   }
 
   function getCurrentPlaybackTime() {
@@ -1084,50 +1093,76 @@
   }
 
   function renderSpotlight() {
-    const track = state.tracks.find((t) => t.id === state.spotlightId) || state.tracks[0];
+    const track = state.currentTrack || state.tracks.find((t) => t.id === state.spotlightId) || state.tracks[0];
     if (!track) return;
 
     const isSaved = Boolean(state.savedMap[track.id]);
-    const isPlayingThis = state.isPlaying && state.currentTrack && state.currentTrack.id === track.id;
-    const isLoading = state.loadingId === track.id;
-    const [c1, c2] = track.palette || ['#221830', '#ff4438'];
+    const isYoutubeLive = state.playbackEngine === 'youtube' && state.currentTrack && state.currentTrack.id === track.id;
+    const isAudioLive = state.playbackEngine === 'audio' && state.currentTrack && state.currentTrack.id === track.id;
+    const genreLabel = track.genre === 'rock' ? 'Rock' : track.genre === 'rap' ? 'Rap' : (track.subgenre || 'Ao vivo');
 
-    const artMarkup = track.artwork
-      ? `<img src="${escapeHtml(track.artwork)}" alt="${escapeHtml(track.title)}" />`
-      : `<div class="art-fallback" style="background: linear-gradient(135deg, ${c1}, ${c2});"><span class="art-initials">${escapeHtml(initialsOf(track.artist))}</span></div>`;
+    // Atualiza o poster sem destruir #ytPlayerMount (preserva o iframe do YouTube)
+    if (els.videoStageViewport) {
+      els.videoStageViewport.classList.toggle('is-youtube-live', Boolean(isYoutubeLive));
+    }
+    if (els.stagePoster) {
+      els.stagePoster.dataset.play = track.id;
+    }
+    if (els.stagePosterImg) {
+      const posterSrc = track.youtubeId
+        ? `https://i.ytimg.com/vi/${encodeURIComponent(track.youtubeId)}/hqdefault.jpg`
+        : (track.artwork || '');
+      if (posterSrc) {
+        els.stagePosterImg.src = posterSrc;
+        els.stagePosterImg.alt = `${track.artist} - ${track.title}`;
+        els.stagePosterImg.style.display = 'block';
+      } else {
+        els.stagePosterImg.style.display = 'none';
+      }
+    }
+    if (els.stagePosterLabel) {
+      els.stagePosterLabel.textContent = isAudioLive
+        ? (state.isPlaying ? 'Tocando prévia de 30s • Pause ou abra no YouTube' : 'Continuar prévia de 30s')
+        : (track.youtubeId ? 'Assistir videoclipe completo' : 'Ouvir prévia (30s)');
+    }
 
-    els.spotlightCard.innerHTML = `
-      <div class="spotlight-header">
-        <span class="spotlight-tag">★ Descoberta Sorteada • ${track.genre === 'rock' ? 'Rock' : 'Rap'}</span>
-        <button type="button" class="icon-btn" id="rerollSpotlightBtn">↻ Outra</button>
-      </div>
-      <div class="spotlight-body">
-        <div class="spotlight-art">${artMarkup}</div>
-        <div class="spotlight-meta">
-          <h2>${escapeHtml(track.title)}</h2>
-          <div class="spotlight-artist">${escapeHtml(track.artist)} • ${escapeHtml(track.year)}</div>
-          <div class="card-tags" style="margin-top: 8px;">
-            <span class="meta-tag">${escapeHtml(track.subgenre)}</span>
-            <span class="meta-tag">${escapeHtml(track.vibe)}</span>
+    if (els.stageHeader) {
+      els.stageHeader.innerHTML = `
+        <span class="spotlight-tag">${isYoutubeLive ? '● Videoclipe no Ar' : isAudioLive ? '● Tocando Prévia' : '★ Palco de Clipes'} • ${escapeHtml(genreLabel)}</span>
+        <button type="button" class="icon-btn" id="rerollSpotlightBtn">↻ Outro clipe</button>
+      `;
+    }
+
+    if (els.stageFooter) {
+      els.stageFooter.innerHTML = `
+        <div class="stage-meta-row">
+          <div class="stage-meta-text">
+            <h2>${escapeHtml(track.title)}</h2>
+            <div class="spotlight-artist">${escapeHtml(track.artist)}${track.year ? ' • ' + escapeHtml(track.year) : ''}</div>
+            <div class="card-tags" style="margin-top: 8px;">
+              <span class="meta-tag">${escapeHtml(track.subgenre)}</span>
+              ${track.vibe ? `<span class="meta-tag">${escapeHtml(track.vibe)}</span>` : ''}
+            </div>
+          </div>
+          <div class="stage-footer-actions">
+            <button type="button" class="icon-btn ${isSaved ? 'saved' : ''}" data-save="${escapeHtml(track.id)}">
+              ${isSaved ? '★ Salva' : '☆ Salvar'}
+            </button>
+            <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="icon-btn">
+              YouTube ↗
+            </a>
           </div>
         </div>
-      </div>
-      <p class="spotlight-why ${track.genre}">${escapeHtml(track.whyListen)}</p>
-      <div class="spotlight-actions">
-        <button type="button" class="btn-primary" style="padding: 10px 16px; font-size: 0.86rem;" data-play="${escapeHtml(track.id)}">
-          ${isLoading ? 'Carregando...' : isPlayingThis ? '❚❚ Pausar' : track.youtubeId ? '▶ Ouvir completa' : '▶ Ouvir prévia (30s)'}
-        </button>
-        <button type="button" class="btn-secondary ${isSaved ? 'saved' : ''}" style="padding: 10px 14px; font-size: 0.84rem;" data-save="${escapeHtml(track.id)}">
-          ${isSaved ? '★ Salva' : '☆ Salvar'}
-        </button>
-        <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="padding: 10px 14px; font-size: 0.84rem;">
-          YouTube ↗
-        </a>
-      </div>
-    `;
+        ${track.whyListen ? `<p class="spotlight-why ${track.genre}">${escapeHtml(track.whyListen)}</p>` : ''}
+      `;
+    }
 
     const rerollBtn = document.getElementById('rerollSpotlightBtn');
-    if (rerollBtn) rerollBtn.addEventListener('click', () => pickSpotlight(false));
+    if (rerollBtn) {
+      rerollBtn.addEventListener('click', () => {
+        pickSpotlight(Boolean(state.currentTrack));
+      });
+    }
   }
 
   // Filtragem
@@ -1196,7 +1231,7 @@
     const list = getFilteredTracks();
 
     if (state.view === 'saved') {
-      els.heroSection.style.display = 'none';
+      els.heroSection.style.display = state.playbackEngine === 'youtube' ? '' : 'none';
       els.controlsBar.style.display = 'none';
       els.catalogTitle.textContent = 'Minhas Descobertas Salvas';
       els.catalogSubtitle.textContent = list.length
@@ -1462,10 +1497,12 @@
     playAdjacentTrack(1, false);
   });
 
-  els.ytToggleSizeBtn.addEventListener('click', () => {
-    const collapsed = els.ytDock.classList.toggle('collapsed');
-    els.ytToggleSizeBtn.textContent = collapsed ? 'Mostrar vídeo' : 'Ocultar vídeo';
-  });
+  if (els.playerVideoJumpBtn) {
+    els.playerVideoJumpBtn.addEventListener('click', () => {
+      els.heroSection.style.display = '';
+      els.spotlightCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 
   els.volumeSlider.addEventListener('input', (e) => {
     const val = Number(e.target.value);
