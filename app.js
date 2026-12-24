@@ -82,6 +82,7 @@
     savedCount: document.getElementById('savedCount'),
     heroSection: document.getElementById('heroSection'),
     heroSurpriseBtn: document.getElementById('heroSurpriseBtn'),
+    heroSurpriseLabel: document.getElementById('heroSurpriseLabel'),
     heroOnlyRock: document.getElementById('heroOnlyRock'),
     heroOnlyRap: document.getElementById('heroOnlyRap'),
     quickChips: document.getElementById('quickChips'),
@@ -1070,7 +1071,9 @@
   function pickSpotlight(autoPlay = false) {
     const pool = state.tracks.filter((t) => state.genre === 'all' || t.genre === state.genre);
     if (!pool.length) return;
-    let candidates = pool.filter((t) => t.id !== state.spotlightId);
+    const currentId = state.currentTrack ? state.currentTrack.id : null;
+    let candidates = pool.filter((t) => t.id !== state.spotlightId && t.id !== currentId);
+    if (!candidates.length) candidates = pool.filter((t) => t.id !== currentId);
     if (!candidates.length) candidates = pool;
 
     // Ao clicar em "Me Surpreenda", prioriza faixas prontas para tocar instantaneamente
@@ -1299,6 +1302,23 @@
     document.querySelectorAll('.genre-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.genre === state.genre);
     });
+    if (els.heroOnlyRock) {
+      const isRock = state.genre === 'rock';
+      els.heroOnlyRock.classList.toggle('active-rock', isRock);
+      els.heroOnlyRock.setAttribute('aria-pressed', isRock ? 'true' : 'false');
+    }
+    if (els.heroOnlyRap) {
+      const isRap = state.genre === 'rap';
+      els.heroOnlyRap.classList.toggle('active-rap', isRap);
+      els.heroOnlyRap.setAttribute('aria-pressed', isRap ? 'true' : 'false');
+    }
+    if (els.heroSurpriseLabel) {
+      els.heroSurpriseLabel.textContent = state.genre === 'rock'
+        ? 'Me Surpreenda • Rock'
+        : state.genre === 'rap'
+          ? 'Me Surpreenda • Rap'
+          : 'Me Surpreenda';
+    }
   }
 
   function renderAll() {
@@ -1432,19 +1452,19 @@
   els.heroSurpriseBtn.addEventListener('click', () => pickSpotlight(true));
 
   els.heroOnlyRock.addEventListener('click', () => {
-    state.genre = 'rock';
+    state.genre = state.genre === 'rock' ? 'all' : 'rock';
     syncGenreTabs();
-    pickSpotlight(false);
+    if (!state.currentTrack) pickSpotlight(false);
     renderCatalog();
-    els.controlsBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(state.genre === 'rock' ? 'Modo Só Rock ativado — Me Surpreenda tocará apenas Rock.' : 'Modo Rock & Rap ativado.');
   });
 
   els.heroOnlyRap.addEventListener('click', () => {
-    state.genre = 'rap';
+    state.genre = state.genre === 'rap' ? 'all' : 'rap';
     syncGenreTabs();
-    pickSpotlight(false);
+    if (!state.currentTrack) pickSpotlight(false);
     renderCatalog();
-    els.controlsBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(state.genre === 'rap' ? 'Modo Só Rap ativado — Me Surpreenda tocará apenas Rap.' : 'Modo Rock & Rap ativado.');
   });
 
   document.querySelectorAll('.genre-tab').forEach((btn) => {

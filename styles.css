@@ -314,6 +314,20 @@ button {
   border-color: var(--border-strong);
 }
 
+.btn-secondary.active-rock {
+  background: var(--rock-soft);
+  color: #ff6b61;
+  border-color: rgba(255, 68, 56, 0.65);
+  box-shadow: 0 0 0 2px rgba(255, 68, 56, 0.2);
+}
+
+.btn-secondary.active-rap {
+  background: var(--rap-soft);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.7);
+  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.22);
+}
+
 .quick-chips {
   display: flex;
   flex-wrap: wrap;
