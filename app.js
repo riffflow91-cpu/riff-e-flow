@@ -1,5 +1,43 @@
 (() => {
   const STORAGE_KEY = 'riff_flow_saved_v1';
+  const HISTORY_KEY = 'riff_flow_history_v1';
+  const MAX_HISTORY_ITEMS = 30;
+  const BR_SUBGENRES = new Set([
+    'BRock (Rock Nacional anos 80)',
+    'Samba Rock',
+    'Manguebeat',
+    'Tropicália / Rock Psicodélico Brasileiro',
+    'Rock Gaúcho',
+    'Rock Rural',
+    'Rap Nacional (Old School / Clássico)',
+    'Trap BR',
+    'Drill BR',
+    'Boom Bap BR / Rap Underground',
+    'Rap Acústico / Poesia Acústica',
+    'Rap Gospel',
+    'Mangue Rap / Regional',
+    'Geek Rap / Nerd Rap'
+  ]);
+  const BR_ARTISTS = new Set([
+    'charlie brown jr.',
+    "racionais mc's",
+    'sabotage',
+    'djonga',
+    'emicida',
+    'legião urbana',
+    'jorge ben jor',
+    'chico science & nação zumbi',
+    'os mutantes',
+    'engenheiros do hawaii',
+    'sá, rodrix & guarabyra',
+    'matuê',
+    'major rd',
+    "bk'",
+    'pineapple stormtv',
+    'pregador luo',
+    'faces do subúrbio',
+    '7 minutoz'
+  ]);
 
   const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
   const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -67,6 +105,16 @@
     liveResults: [],
     liveQuery: '',
     savedMap: loadSaved(),
+    history: loadHistory(),
+    customQueue: [],
+    customQueueLabel: '',
+    shuffle: false,
+    repeatMode: 'off', // 'off' | 'all' | 'one'
+    queueOpen: false,
+    queueTab: 'upnext', // 'upnext' | 'history'
+    quizOpen: false,
+    quizStep: 0,
+    quizAnswers: { universe: 'all', vibe: 'Todas', origin: 'any' },
     spotlightId: null,
     currentTrack: null,
     playbackEngine: 'none', // 'youtube' | 'audio' | 'none'
@@ -136,7 +184,9 @@
     searchForm: document.getElementById('searchForm'),
     searchInput: document.getElementById('searchInput'),
     navExplore: document.getElementById('navExplore'),
+    navQuiz: document.getElementById('navQuiz'),
     navSaved: document.getElementById('navSaved'),
+    installAppBtn: document.getElementById('installAppBtn'),
     savedCount: document.getElementById('savedCount'),
     heroSection: document.getElementById('heroSection'),
     heroSurpriseBtn: document.getElementById('heroSurpriseBtn'),
@@ -169,18 +219,38 @@
     playerTitle: document.getElementById('playerTitle'),
     playerModeBadge: document.getElementById('playerModeBadge'),
     playerArtist: document.getElementById('playerArtist'),
+    playerShuffleBtn: document.getElementById('playerShuffleBtn'),
     playerPrevBtn: document.getElementById('playerPrevBtn'),
     playerPlayBtn: document.getElementById('playerPlayBtn'),
     playerNextBtn: document.getElementById('playerNextBtn'),
+    playerRepeatBtn: document.getElementById('playerRepeatBtn'),
     progressTrack: document.getElementById('progressTrack'),
     progressFill: document.getElementById('progressFill'),
     timeCurrent: document.getElementById('timeCurrent'),
     timeDuration: document.getElementById('timeDuration'),
     volumeSlider: document.getElementById('volumeSlider'),
     eqBars: document.getElementById('eqBars'),
-    playerLyricsBtn: document.getElementById('playerLyricsBtn'),
     playerVideoJumpBtn: document.getElementById('playerVideoJumpBtn'),
+    playerQueueBtn: document.getElementById('playerQueueBtn'),
+    playerLyricsBtn: document.getElementById('playerLyricsBtn'),
+    playerShareBtn: document.getElementById('playerShareBtn'),
     playerYtLink: document.getElementById('playerYtLink'),
+    queueDrawer: document.getElementById('queueDrawer'),
+    queueDrawerTitle: document.getElementById('queueDrawerTitle'),
+    queueDrawerSubtitle: document.getElementById('queueDrawerSubtitle'),
+    queueRadioBtn: document.getElementById('queueRadioBtn'),
+    queueCloseBtn: document.getElementById('queueCloseBtn'),
+    queueTabUpNext: document.getElementById('queueTabUpNext'),
+    queueTabHistory: document.getElementById('queueTabHistory'),
+    queueUpNextCount: document.getElementById('queueUpNextCount'),
+    queueHistoryCount: document.getElementById('queueHistoryCount'),
+    queueContent: document.getElementById('queueContent'),
+    queueClearBtn: document.getElementById('queueClearBtn'),
+    queueModeLabel: document.getElementById('queueModeLabel'),
+    quizModal: document.getElementById('quizModal'),
+    quizCloseBtn: document.getElementById('quizCloseBtn'),
+    quizProgressFill: document.getElementById('quizProgressFill'),
+    quizBody: document.getElementById('quizBody'),
     stageHeader: document.getElementById('stageHeader'),
     videoStageViewport: document.getElementById('videoStageViewport'),
     stagePoster: document.getElementById('stagePoster'),
@@ -293,6 +363,34 @@
       // ignora quota/modo privado
     }
     els.savedCount.textContent = Object.keys(state.savedMap).length;
+  }
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.slice(0, MAX_HISTORY_ITEMS).map(sanitizeSavedTrack).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  function persistHistory() {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history.slice(0, MAX_HISTORY_ITEMS)));
+    } catch {
+      // ignora quota/modo privado
+    }
+  }
+
+  function recordHistory(track) {
+    const clean = sanitizeSavedTrack(track);
+    if (!clean) return;
+    state.history = [clean, ...state.history.filter((t) => t.id !== clean.id)].slice(0, MAX_HISTORY_ITEMS);
+    persistHistory();
+    renderQueueDrawer();
   }
 
   // Busca musical segura via /api/search (sem injecao JSONP; fallback para iTunes direto apenas em file://)
@@ -442,6 +540,8 @@
       state.surprisePool.find((t) => t.id === id) ||
       state.tracks.find((t) => t.id === id) ||
       state.liveResults.find((t) => t.id === id) ||
+      state.customQueue.find((t) => t.id === id) ||
+      state.history.find((t) => t.id === id) ||
       state.savedMap[id] ||
       null
     );
@@ -658,6 +758,7 @@
     els.timeDuration.textContent = '--:--';
 
     setYtDockVisible(true);
+    recordHistory(track);
     updatePlayerUI();
     renderAll();
     loadLyricsForTrack(track);
@@ -682,6 +783,7 @@
     audio.load();
     const playPromise = audio.play();
 
+    recordHistory(track);
     updatePlayerUI();
     // Carrega a letra em segundo plano sem abrir automaticamente (so abre se o usuario clicar em "Letra")
     loadLyricsForTrack(track);
@@ -723,17 +825,112 @@
     return genrePool.length ? genrePool : state.surprisePool;
   }
 
+  function getUpcomingTracks() {
+    const curId = state.currentTrack ? state.currentTrack.id : null;
+    const baseQueue = getPlaybackQueue();
+    const seen = new Set(curId ? [curId] : []);
+    const result = [];
+
+    for (const t of state.customQueue) {
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        result.push({ track: t, isCustom: true });
+      }
+    }
+
+    const curIdx = curId ? baseQueue.findIndex((t) => t.id === curId) : -1;
+    const orderedBase = curIdx >= 0
+      ? [...baseQueue.slice(curIdx + 1), ...baseQueue.slice(0, curIdx)]
+      : baseQueue;
+
+    for (const t of orderedBase) {
+      if (t && !seen.has(t.id) && result.length < 25) {
+        seen.add(t.id);
+        result.push({ track: t, isCustom: false });
+      }
+    }
+    return result;
+  }
+
+  function enqueueTrack(trackId) {
+    const track = findTrackById(trackId);
+    if (!track) return;
+    if (state.customQueue.some((t) => t.id === track.id)) {
+      showToast(`"${track.title}" já está na fila.`);
+      return;
+    }
+    state.customQueue.push(track);
+    if (!state.customQueueLabel) state.customQueueLabel = 'Fila personalizada';
+    renderQueueDrawer();
+    showToast(`Adicionada à fila: ${track.artist} — ${track.title}`);
+  }
+
+  function replayCurrentTrack() {
+    if (!state.currentTrack) return;
+    state.lyricsSyncOffset = 0;
+    state.activeLyricIndex = -1;
+    if (state.playbackEngine === 'youtube' && ytPlayer && ytReady) {
+      try {
+        ytPlayer.seekTo(0, true);
+        ytPlayer.playVideo();
+      } catch {}
+      return;
+    }
+    if (state.playbackEngine === 'audio') {
+      try {
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
+      } catch {}
+    }
+  }
+
   function playAdjacentTrack(step = 1, isAutoAdvance = false) {
+    if (isAutoAdvance && state.repeatMode === 'one' && state.currentTrack) {
+      replayCurrentTrack();
+      return;
+    }
+
+    // Avancar pela fila personalizada / Quiz / Radio Parecida primeiro
+    if (step > 0 && state.customQueue.length > 0) {
+      const idx = state.shuffle
+        ? Math.floor(Math.random() * state.customQueue.length)
+        : 0;
+      const [nextCustom] = state.customQueue.splice(idx, 1);
+      if (!state.customQueue.length) state.customQueueLabel = '';
+      renderQueueDrawer();
+      if (nextCustom) {
+        if (isAutoAdvance) showToast(`Próxima da fila: ${nextCustom.artist} — ${nextCustom.title}`);
+        playOrToggleTrack(nextCustom.id);
+        return;
+      }
+    }
+
+    // Voltar para o historico quando clicar em Anterior
+    if (step < 0 && state.history.length > 1 && state.currentTrack && state.history[0].id === state.currentTrack.id) {
+      const prevHist = state.history[1];
+      if (prevHist) {
+        playOrToggleTrack(prevHist.id);
+        return;
+      }
+    }
+
     const queue = getPlaybackQueue();
     if (!queue.length) return;
 
     const curId = state.currentTrack ? state.currentTrack.id : null;
-    const curIdx = curId ? queue.findIndex((t) => t.id === curId) : -1;
-    const nextIdx = curIdx === -1
-      ? 0
-      : (curIdx + step + queue.length) % queue.length;
+    let nextTrack = null;
 
-    const nextTrack = queue[nextIdx];
+    if (state.shuffle && queue.length > 1) {
+      const others = queue.filter((t) => t.id !== curId);
+      nextTrack = others[Math.floor(Math.random() * others.length)];
+    } else {
+      const curIdx = curId ? queue.findIndex((t) => t.id === curId) : -1;
+      const nextIdx = curIdx === -1
+        ? 0
+        : (curIdx + step + queue.length) % queue.length;
+      nextTrack = queue[nextIdx];
+    }
+
     if (!nextTrack || (queue.length === 1 && nextTrack.id === curId)) {
       state.isPlaying = false;
       els.progressFill.style.width = '0%';
@@ -884,6 +1081,7 @@
 
   function setLyricsOpen(open) {
     state.lyricsOpen = Boolean(open);
+    if (state.lyricsOpen && state.queueOpen) setQueueOpen(false);
     els.lyricsDrawer.classList.toggle('open', state.lyricsOpen);
     els.lyricsDrawer.setAttribute('aria-hidden', state.lyricsOpen ? 'false' : 'true');
     els.playerLyricsBtn.classList.toggle('active-pill', state.lyricsOpen);
@@ -1156,6 +1354,8 @@
 
     els.eqBars.style.visibility = state.isPlaying ? 'visible' : 'hidden';
     els.playerLyricsBtn.disabled = false;
+    if (els.playerShareBtn) els.playerShareBtn.disabled = false;
+    if (els.queueRadioBtn) els.queueRadioBtn.disabled = false;
     els.playerYtLink.href = ytSearchUrl(t);
     els.playerYtLink.style.pointerEvents = 'auto';
     els.playerYtLink.style.opacity = '1';
@@ -1282,6 +1482,12 @@
             </div>
           </div>
           <div class="stage-footer-actions">
+            <button type="button" class="icon-btn" data-radio="${escapeHtml(track.id)}" title="Montar fila com faixas parecidas">
+              ◉ Rádio
+            </button>
+            <button type="button" class="icon-btn" data-share="${escapeHtml(track.id)}" title="Compartilhar link direto">
+              Compartilhar
+            </button>
             <button type="button" class="icon-btn ${isSaved ? 'saved' : ''}" data-save="${escapeHtml(track.id)}">
               ${isSaved ? '★ Salva' : '☆ Salvar'}
             </button>
@@ -1363,12 +1569,22 @@
           </div>
           <p class="card-why">${escapeHtml(track.whyListen)}</p>
           <div class="card-footer">
-            <button type="button" class="icon-btn ${isSaved ? 'saved' : ''}" data-save="${escapeHtml(track.id)}">
-              ${isSaved ? '★ Salva' : '☆ Salvar'}
-            </button>
-            <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="icon-btn">
-              YouTube ↗
-            </a>
+            <div class="card-footer-left">
+              <button type="button" class="icon-btn ${isSaved ? 'saved' : ''}" data-save="${escapeHtml(track.id)}">
+                ${isSaved ? '★ Salva' : '☆ Salvar'}
+              </button>
+              <button type="button" class="icon-btn" data-enqueue="${escapeHtml(track.id)}" title="Tocar a seguir na fila">
+                + Fila
+              </button>
+            </div>
+            <div class="card-footer-right">
+              <button type="button" class="icon-btn" data-share="${escapeHtml(track.id)}" title="Compartilhar link desta faixa" aria-label="Compartilhar ${escapeHtml(track.title)}">
+                ↗
+              </button>
+              <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="icon-btn">
+                YT ↗
+              </a>
+            </div>
           </div>
         </div>
       </article>
@@ -1769,7 +1985,396 @@
     runLiveSearch(btn.dataset.quick);
   });
 
-  // Delegação para Play e Salvar em qualquer card / spotlight
+  // ===== 1. Compartilhar Link Direto (?track= / ?q=) =====
+  function buildShareUrl(track) {
+    const base = (location.protocol === 'http:' || location.protocol === 'https:')
+      ? `${location.origin}${location.pathname}`
+      : 'https://riff-e-flow.vercel.app/';
+    const u = new URL(base);
+    if (state.surprisePool.some((t) => t.id === track.id)) {
+      u.searchParams.set('track', track.id);
+    } else {
+      u.searchParams.set('q', `${track.artist} ${track.title}`.slice(0, 100));
+    }
+    return u.toString();
+  }
+
+  async function shareTrack(trackId) {
+    const track = findTrackById(trackId) || state.currentTrack;
+    if (!track) return;
+    const url = buildShareUrl(track);
+    const shareText = `Ouve essa no RIFF & FLOW: ${track.artist} — ${track.title}`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${track.artist} — ${track.title} | RIFF & FLOW`,
+          text: shareText,
+          url
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Link da música copiado! Cole no WhatsApp ou Instagram.');
+    } catch {
+      showToast(url);
+    }
+  }
+
+  function handleInitialUrlParams() {
+    if (!location.search) return;
+    const params = new URLSearchParams(location.search);
+    const trackParam = String(params.get('track') || '').trim().slice(0, 80);
+    const queryParam = String(params.get('q') || '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, 100);
+
+    if (trackParam) {
+      const found = state.surprisePool.find((t) => t.id === trackParam);
+      if (found) {
+        state.spotlightId = found.id;
+        renderSpotlight();
+        showToast(`Música compartilhada: ${found.artist} — ${found.title}. Clique no ▶ para ouvir!`);
+        return true;
+      }
+    }
+
+    if (queryParam) {
+      els.searchInput.value = queryParam;
+      runLiveSearch(queryParam);
+      return true;
+    }
+    return false;
+  }
+
+  // ===== 2. Painel de Fila & Historico + Shuffle / Repeat =====
+  function setQueueOpen(open) {
+    state.queueOpen = Boolean(open);
+    if (state.queueOpen && state.lyricsOpen) setLyricsOpen(false);
+    if (els.queueDrawer) {
+      els.queueDrawer.classList.toggle('open', state.queueOpen);
+      els.queueDrawer.setAttribute('aria-hidden', state.queueOpen ? 'false' : 'true');
+    }
+    if (els.playerQueueBtn) {
+      els.playerQueueBtn.classList.toggle('active-pill', state.queueOpen);
+      els.playerQueueBtn.setAttribute('aria-expanded', state.queueOpen ? 'true' : 'false');
+    }
+    if (state.queueOpen) renderQueueDrawer();
+  }
+
+  function queueRowHTML(track, options = {}) {
+    const safeArt = safeHttpUrl(track.artwork);
+    const [c1, c2] = safePalette(track.palette);
+    const thumb = safeArt
+      ? `<img src="${escapeHtml(safeArt)}" alt="${escapeHtml(track.title)}" loading="lazy" decoding="async" />`
+      : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${c1},${c2});display:grid;place-items:center;font-weight:800;font-size:0.72rem;">${escapeHtml(initialsOf(track.artist))}</div>`;
+    return `
+      <div class="queue-item ${options.isNow ? 'now' : ''}">
+        <button type="button" class="queue-item-play" data-queue-play="${escapeHtml(track.id)}">
+          <div class="queue-item-thumb">${thumb}</div>
+          <div class="queue-item-text">
+            <div class="queue-item-title">${options.isNow ? '▶ ' : ''}${escapeHtml(track.title)}</div>
+            <div class="queue-item-meta">${escapeHtml(track.artist)}${track.subgenre ? ' • ' + escapeHtml(track.subgenre) : ''}</div>
+          </div>
+        </button>
+        ${options.customIndex != null ? `<button type="button" class="icon-btn" data-queue-remove="${options.customIndex}" title="Remover da fila" aria-label="Remover da fila">✕</button>` : ''}
+      </div>
+    `;
+  }
+
+  function renderQueueDrawer() {
+    if (!els.queueContent) return;
+    const upcoming = getUpcomingTracks();
+    if (els.queueUpNextCount) els.queueUpNextCount.textContent = String(state.customQueue.length || upcoming.length);
+    if (els.queueHistoryCount) els.queueHistoryCount.textContent = String(state.history.length);
+    if (els.queueClearBtn) els.queueClearBtn.hidden = state.customQueue.length === 0;
+    if (els.queueDrawerSubtitle) {
+      els.queueDrawerSubtitle.textContent = state.customQueueLabel && state.customQueue.length
+        ? `${state.customQueueLabel} (${state.customQueue.length} na fila)`
+        : 'Veja o que toca a seguir ou o que você já ouviu';
+    }
+    if (els.queueModeLabel) {
+      const repLabel = state.repeatMode === 'one' ? 'Repetir faixa' : state.repeatMode === 'all' ? 'Repetir fila' : 'Contínuo';
+      els.queueModeLabel.textContent = `${state.shuffle ? 'Aleatório • ' : ''}${repLabel}`;
+    }
+
+    if (els.queueTabUpNext) els.queueTabUpNext.classList.toggle('active', state.queueTab === 'upnext');
+    if (els.queueTabHistory) els.queueTabHistory.classList.toggle('active', state.queueTab === 'history');
+
+    if (state.queueTab === 'history') {
+      if (!state.history.length) {
+        els.queueContent.innerHTML = '<p class="lyrics-status">Você ainda não ouviu nenhuma faixa nesta sessão.</p>';
+        return;
+      }
+      els.queueContent.innerHTML = state.history.map((t) => queueRowHTML(t, { isNow: state.currentTrack && state.currentTrack.id === t.id })).join('');
+      return;
+    }
+
+    const parts = [];
+    if (state.currentTrack) {
+      parts.push(queueRowHTML(state.currentTrack, { isNow: true }));
+    }
+    if (state.customQueue.length) {
+      state.customQueue.forEach((t, idx) => {
+        parts.push(queueRowHTML(t, { customIndex: idx }));
+      });
+    } else {
+      upcoming.slice(0, 14).forEach((entry) => {
+        parts.push(queueRowHTML(entry.track));
+      });
+    }
+
+    els.queueContent.innerHTML = parts.length
+      ? parts.join('')
+      : '<p class="lyrics-status">Dê play ou use "+ Fila" em qualquer card para montar sua sequência.</p>';
+  }
+
+  function syncPlayerModeButtons() {
+    if (els.playerShuffleBtn) {
+      els.playerShuffleBtn.classList.toggle('is-on', state.shuffle);
+      els.playerShuffleBtn.setAttribute('aria-pressed', state.shuffle ? 'true' : 'false');
+    }
+    if (els.playerRepeatBtn) {
+      els.playerRepeatBtn.dataset.repeat = state.repeatMode;
+      els.playerRepeatBtn.classList.toggle('is-on', state.repeatMode !== 'off');
+      const label = state.repeatMode === 'one'
+        ? 'Repetir esta música'
+        : state.repeatMode === 'all'
+          ? 'Repetir fila'
+          : 'Repetir (desligado)';
+      els.playerRepeatBtn.title = label;
+      els.playerRepeatBtn.setAttribute('aria-label', label);
+    }
+    renderQueueDrawer();
+  }
+
+  // ===== 3. Modo "Radio Parecida" =====
+  function findGroupIdForSubgenre(subgenre) {
+    const g = subgenreGroups.find((grp) => grp.items.includes(subgenre));
+    return g ? g.id : '';
+  }
+
+  async function startSimilarRadio(trackId) {
+    const seed = findTrackById(trackId) || state.currentTrack;
+    if (!seed) {
+      showToast('Dê play em uma música primeiro para criar uma rádio parecida.');
+      return;
+    }
+
+    showToast(`Montando rádio parecida com ${seed.artist}...`);
+    const seedGroup = findGroupIdForSubgenre(seed.subgenre);
+    const seedNormArtist = normalizeText(seed.artist);
+
+    const localCandidates = state.surprisePool
+      .filter((t) => t.id !== seed.id)
+      .map((t) => {
+        let score = Math.random() * 8;
+        if (t.subgenre && t.subgenre === seed.subgenre) score += 85;
+        if (seedGroup && findGroupIdForSubgenre(t.subgenre) === seedGroup) score += 55;
+        if (t.genre === seed.genre) score += 25;
+        if (t.vibe && t.vibe === seed.vibe) score += 20;
+        return { track: t, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 7)
+      .map((x) => x.track);
+
+    let liveExtras = [];
+    try {
+      const raw = await itunesSearch(seed.artist, 10);
+      const seenTitles = new Set([normalizeText(seed.title), ...localCandidates.map((t) => normalizeText(t.title))]);
+      for (const item of raw) {
+        const mapped = mapItunesItem(item);
+        const tNorm = normalizeText(mapped.title);
+        if (seenTitles.has(tNorm)) continue;
+        if (normalizeText(mapped.artist).includes(seedNormArtist) || seedNormArtist.includes(normalizeText(mapped.artist))) {
+          seenTitles.add(tNorm);
+          liveExtras.push(mapped);
+        }
+        if (liveExtras.length >= 4) break;
+      }
+    } catch {
+      // segue com as faixas locais curadas
+    }
+
+    // Intercala faixas locais (subgenero/vibe) e faixas do artista
+    const combined = [];
+    const maxLen = Math.max(localCandidates.length, liveExtras.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (localCandidates[i]) combined.push(localCandidates[i]);
+      if (liveExtras[i]) combined.push(liveExtras[i]);
+    }
+
+    state.customQueue = combined.slice(0, 12);
+    state.customQueueLabel = `Rádio parecida com ${seed.artist}`;
+    state.queueTab = 'upnext';
+    renderQueueDrawer();
+    setQueueOpen(true);
+
+    if (!state.currentTrack || state.currentTrack.id !== seed.id) {
+      playOrToggleTrack(seed.id);
+    }
+    showToast(`Rádio parecida pronta! ${state.customQueue.length} faixas adicionadas à fila.`);
+  }
+
+  // ===== 4. Quiz Rapido: Qual e a sua vibe hoje? =====
+  const QUIZ_STEPS = [
+    {
+      key: 'universe',
+      question: '1/3 — Qual universo sonoro combina com hoje?',
+      options: [
+        { value: 'rock', title: 'Rock', desc: 'Guitarras, clássico, metal, indie ou grunge' },
+        { value: 'rap', title: 'Rap / Hip-Hop', desc: 'Boom bap, trap, drill, rap nacional ou jazz rap' },
+        { value: 'fusion', title: 'Fusões (Rock + Rap)', desc: 'Nu metal, rap rock, funk rock e crossover' },
+        { value: 'all', title: 'Mistura Tudo', desc: 'Deixa o radar cruzar todos os 108 subgêneros' }
+      ]
+    },
+    {
+      key: 'vibe',
+      question: '2/3 — Qual energia você quer agora?',
+      options: [
+        { value: 'Pesado', title: 'Pesado & Intenso', desc: 'Riffs esmagadores, 808 grave e adrenalina' },
+        { value: 'Energético', title: 'Energético & Pra Cima', desc: 'Ritmo acelerado para levantar o astral' },
+        { value: 'Noturno', title: 'Noturno & Atmosférico', desc: 'Clima denso, psicodélico ou de madrugada' },
+        { value: 'Clássico', title: 'Clássico & Essencial', desc: 'Hinos históricos que todo mundo precisa ouvir' },
+        { value: 'Introspectivo', title: 'Introspectivo & Profundo', desc: 'Letras marcantes e climas emocionais' }
+      ]
+    },
+    {
+      key: 'origin',
+      question: '3/3 — Prefere som nacional ou internacional?',
+      options: [
+        { value: 'any', title: 'Tanto faz (Global + BR)', desc: 'Mistura o melhor do Brasil e do mundo' },
+        { value: 'br', title: 'Foco Brasil (Nacional)', desc: 'BRock, Manguebeat, Samba Rock, Rap BR e Trap BR' },
+        { value: 'intl', title: 'Internacional (Gringo)', desc: 'EUA, Reino Unido, Japão, Europa e mais' }
+      ]
+    }
+  ];
+
+  function isBrazilianTrack(track) {
+    if (!track) return false;
+    return BR_SUBGENRES.has(track.subgenre) || BR_ARTISTS.has(String(track.artist || '').toLowerCase());
+  }
+
+  function openQuiz() {
+    state.quizOpen = true;
+    state.quizStep = 0;
+    state.quizAnswers = { universe: 'all', vibe: 'Todas', origin: 'any' };
+    if (els.quizModal) els.quizModal.hidden = false;
+    renderQuizStep();
+  }
+
+  function closeQuiz() {
+    state.quizOpen = false;
+    if (els.quizModal) els.quizModal.hidden = true;
+  }
+
+  function renderQuizStep() {
+    if (!els.quizBody) return;
+    const step = QUIZ_STEPS[state.quizStep];
+    if (!step) return;
+    if (els.quizProgressFill) {
+      els.quizProgressFill.style.width = `${((state.quizStep + 1) / QUIZ_STEPS.length) * 100}%`;
+    }
+    els.quizBody.innerHTML = `
+      <p class="quiz-question">${escapeHtml(step.question)}</p>
+      <div class="quiz-options">
+        ${step.options.map((opt) => `
+          <button type="button" class="quiz-option" data-quiz-choice="${escapeHtml(opt.value)}">
+            <strong>${escapeHtml(opt.title)}</strong>
+            <span>${escapeHtml(opt.desc)}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="quiz-footer-nav">
+        ${state.quizStep > 0 ? '<button type="button" class="icon-btn" id="quizBackBtn">← Voltar</button>' : '<span></span>'}
+        <span class="lyrics-source">Passo ${state.quizStep + 1} de ${QUIZ_STEPS.length}</span>
+      </div>
+    `;
+    const backBtn = document.getElementById('quizBackBtn');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        state.quizStep = Math.max(0, state.quizStep - 1);
+        renderQuizStep();
+      });
+    }
+  }
+
+  function finishQuiz() {
+    const { universe, vibe, origin } = state.quizAnswers;
+    const scored = state.surprisePool.map((t) => {
+      let score = Math.random() * 10;
+      if (universe === 'all' || trackMatchesGenre(t, universe)) score += 60;
+      if (vibe === 'Todas' || t.vibe === vibe) score += 35;
+      const isBr = isBrazilianTrack(t);
+      if (origin === 'br') score += isBr ? 50 : -20;
+      else if (origin === 'intl') score += !isBr ? 30 : -15;
+      return { track: t, score };
+    }).sort((a, b) => b.score - a.score);
+
+    const mix = scored.slice(0, 8).map((x) => x.track);
+    closeQuiz();
+    if (!mix.length) return;
+
+    const [first, ...rest] = mix;
+    state.customQueue = rest;
+    state.customQueueLabel = `Quiz: ${vibe}${origin === 'br' ? ' • Brasil' : origin === 'intl' ? ' • Gringo' : ''}`;
+    state.queueTab = 'upnext';
+    renderQueueDrawer();
+    playOrToggleTrack(first.id);
+    showToast(`Mix do Quiz pronto! Tocando ${first.artist} + ${rest.length} na fila.`);
+  }
+
+  // ===== 5. PWA (Service Worker + Instalar como App) =====
+  let deferredInstallPrompt = null;
+  function initPwa() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+    if (isIos && !isStandalone && els.installAppBtn) {
+      els.installAppBtn.hidden = false;
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (els.installAppBtn) els.installAppBtn.hidden = false;
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (els.installAppBtn) els.installAppBtn.hidden = true;
+      showToast('RIFF & FLOW instalado como app!');
+    });
+
+    if (els.installAppBtn) {
+      els.installAppBtn.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          try {
+            await deferredInstallPrompt.userChoice;
+          } catch {}
+          deferredInstallPrompt = null;
+          els.installAppBtn.hidden = true;
+          return;
+        }
+        if (isIos) {
+          showToast('No iPhone: toque em Compartilhar ↑ no Safari → "Adicionar à Tela de Início".');
+        } else {
+          showToast('No menu do navegador, escolha "Instalar aplicativo" para fixar na tela inicial.');
+        }
+      });
+    }
+  }
+
+  // Delegação para Play, Salvar, Enfileirar, Compartilhar e Rádio em qualquer card / spotlight
   document.addEventListener('click', (e) => {
     const playBtn = e.target.closest('[data-play]');
     if (playBtn) {
@@ -1779,6 +2384,36 @@
     const saveBtn = e.target.closest('[data-save]');
     if (saveBtn) {
       toggleSave(saveBtn.dataset.save);
+      return;
+    }
+    const enqueueBtn = e.target.closest('[data-enqueue]');
+    if (enqueueBtn) {
+      enqueueTrack(enqueueBtn.dataset.enqueue);
+      return;
+    }
+    const shareBtn = e.target.closest('[data-share]');
+    if (shareBtn) {
+      shareTrack(shareBtn.dataset.share);
+      return;
+    }
+    const radioBtn = e.target.closest('[data-radio]');
+    if (radioBtn) {
+      startSimilarRadio(radioBtn.dataset.radio);
+      return;
+    }
+    const qRemove = e.target.closest('[data-queue-remove]');
+    if (qRemove) {
+      const idx = Number(qRemove.dataset.queueRemove);
+      if (Number.isInteger(idx) && idx >= 0 && idx < state.customQueue.length) {
+        state.customQueue.splice(idx, 1);
+        if (!state.customQueue.length) state.customQueueLabel = '';
+        renderQueueDrawer();
+      }
+      return;
+    }
+    const qPlay = e.target.closest('[data-queue-play]');
+    if (qPlay) {
+      playOrToggleTrack(qPlay.dataset.queuePlay);
     }
   });
 
@@ -1905,10 +2540,106 @@
     }
   });
 
+  if (els.navQuiz) {
+    els.navQuiz.addEventListener('click', () => openQuiz());
+  }
+
+  if (els.quizCloseBtn) {
+    els.quizCloseBtn.addEventListener('click', () => closeQuiz());
+  }
+
+  if (els.quizModal) {
+    els.quizModal.addEventListener('click', (e) => {
+      if (e.target === els.quizModal) closeQuiz();
+    });
+  }
+
+  if (els.quizBody) {
+    els.quizBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-quiz-choice]');
+      if (!btn) return;
+      const step = QUIZ_STEPS[state.quizStep];
+      if (!step) return;
+      state.quizAnswers[step.key] = btn.dataset.quizChoice;
+      if (state.quizStep < QUIZ_STEPS.length - 1) {
+        state.quizStep += 1;
+        renderQuizStep();
+      } else {
+        finishQuiz();
+      }
+    });
+  }
+
+  if (els.playerShuffleBtn) {
+    els.playerShuffleBtn.addEventListener('click', () => {
+      state.shuffle = !state.shuffle;
+      syncPlayerModeButtons();
+      showToast(state.shuffle ? 'Modo aleatório ativado.' : 'Modo aleatório desativado.');
+    });
+  }
+
+  if (els.playerRepeatBtn) {
+    els.playerRepeatBtn.addEventListener('click', () => {
+      state.repeatMode = state.repeatMode === 'off' ? 'all' : state.repeatMode === 'all' ? 'one' : 'off';
+      syncPlayerModeButtons();
+      showToast(
+        state.repeatMode === 'one'
+          ? 'Repetir esta música ativado.'
+          : state.repeatMode === 'all'
+            ? 'Repetir fila ativado.'
+            : 'Repetição desligada.'
+      );
+    });
+  }
+
+  if (els.playerQueueBtn) {
+    els.playerQueueBtn.addEventListener('click', () => setQueueOpen(!state.queueOpen));
+  }
+
+  if (els.queueCloseBtn) {
+    els.queueCloseBtn.addEventListener('click', () => setQueueOpen(false));
+  }
+
+  if (els.queueTabUpNext) {
+    els.queueTabUpNext.addEventListener('click', () => {
+      state.queueTab = 'upnext';
+      renderQueueDrawer();
+    });
+  }
+
+  if (els.queueTabHistory) {
+    els.queueTabHistory.addEventListener('click', () => {
+      state.queueTab = 'history';
+      renderQueueDrawer();
+    });
+  }
+
+  if (els.queueClearBtn) {
+    els.queueClearBtn.addEventListener('click', () => {
+      state.customQueue = [];
+      state.customQueueLabel = '';
+      renderQueueDrawer();
+      showToast('Fila personalizada limpa.');
+    });
+  }
+
+  if (els.queueRadioBtn) {
+    els.queueRadioBtn.addEventListener('click', () => {
+      if (state.currentTrack) startSimilarRadio(state.currentTrack.id);
+    });
+  }
+
+  if (els.playerShareBtn) {
+    els.playerShareBtn.addEventListener('click', () => {
+      if (state.currentTrack) shareTrack(state.currentTrack.id);
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.lyricsOpen) {
-      setLyricsOpen(false);
-    }
+    if (e.key !== 'Escape') return;
+    if (state.quizOpen) closeQuiz();
+    else if (state.queueOpen) setQueueOpen(false);
+    else if (state.lyricsOpen) setLyricsOpen(false);
   });
 
   // Inicialização
@@ -1917,8 +2648,12 @@
   renderQuickChips();
   renderVibeFilters();
   syncGenreTabs();
-  pickSpotlight(false);
+  syncPlayerModeButtons();
+  const hasDeepLink = handleInitialUrlParams();
+  if (!hasDeepLink) pickSpotlight(false);
   renderCatalog();
+  renderQueueDrawer();
   hydrateVisibleCovers();
   checkYoutubeApiStatus();
+  initPwa();
 })();

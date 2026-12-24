@@ -7,6 +7,11 @@
   <meta name="description" content="Descubra novas músicas de Rock, Rap/Hip-Hop e Fusões entre 108 subgêneros, com videoclipes completos integrados, reprodução contínua e letras sincronizadas." />
   <meta name="robots" content="index, follow" />
   <meta name="theme-color" content="#09090d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RIFF & FLOW" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="canonical" href="https://riff-e-flow.vercel.app/" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="pt_BR" />
@@ -69,8 +74,12 @@
 
       <nav class="nav-actions" aria-label="Navegação">
         <button type="button" class="nav-pill active" id="navExplore">Explorar</button>
+        <button type="button" class="nav-pill quiz-nav-pill" id="navQuiz">✦ Quiz</button>
         <button type="button" class="nav-pill" id="navSaved">
           Salvas <span class="badge-count" id="savedCount">0</span>
+        </button>
+        <button type="button" class="nav-pill install-app-btn" id="installAppBtn" hidden title="Instalar RIFF & FLOW como app">
+          ↓ App
         </button>
       </nav>
     </div>
@@ -197,6 +206,54 @@
     </section>
   </main>
 
+  <!-- Modal Quiz: Qual é a sua vibe hoje? -->
+  <div class="modal-backdrop" id="quizModal" hidden role="dialog" aria-modal="true" aria-labelledby="quizModalTitle">
+    <div class="quiz-dialog">
+      <div class="quiz-header">
+        <div>
+          <span class="lyrics-eyebrow">✦ Quiz Rápido • 3 Perguntas</span>
+          <h2 id="quizModalTitle">Qual é a sua vibe hoje?</h2>
+        </div>
+        <button type="button" class="icon-btn" id="quizCloseBtn" aria-label="Fechar quiz">✕</button>
+      </div>
+      <div class="quiz-progress-bar" aria-hidden="true">
+        <div class="quiz-progress-fill" id="quizProgressFill"></div>
+      </div>
+      <div class="quiz-body" id="quizBody"></div>
+    </div>
+  </div>
+
+  <!-- Painel de Fila & Histórico -->
+  <aside class="lyrics-drawer queue-drawer" id="queueDrawer" aria-label="Fila de reprodução e histórico" aria-hidden="true">
+    <div class="lyrics-header">
+      <div class="lyrics-track-meta">
+        <span class="lyrics-eyebrow">Reprodução</span>
+        <h3 class="lyrics-title" id="queueDrawerTitle">Fila &amp; Histórico</h3>
+        <p class="lyrics-artist" id="queueDrawerSubtitle">Veja o que toca a seguir ou o que você já ouviu</p>
+      </div>
+      <div class="lyrics-tools">
+        <button type="button" class="icon-btn" id="queueRadioBtn" title="Criar rádio parecida com a música atual" disabled>◉ Rádio</button>
+        <button type="button" class="icon-btn" id="queueCloseBtn" title="Fechar fila" aria-label="Fechar fila">✕</button>
+      </div>
+    </div>
+
+    <div class="queue-tabs" role="tablist">
+      <button type="button" class="queue-tab active" id="queueTabUpNext" data-queue-tab="upnext">
+        A Seguir <span class="badge-count" id="queueUpNextCount">0</span>
+      </button>
+      <button type="button" class="queue-tab" id="queueTabHistory" data-queue-tab="history">
+        Histórico <span class="badge-count" id="queueHistoryCount">0</span>
+      </button>
+    </div>
+
+    <div class="queue-content" id="queueContent"></div>
+
+    <div class="lyrics-footer">
+      <button type="button" class="icon-btn" id="queueClearBtn" hidden>Limpar fila</button>
+      <span class="lyrics-source" id="queueModeLabel">Modo contínuo ativo</span>
+    </div>
+  </aside>
+
   <!-- Painel de Letra -->
   <aside class="lyrics-drawer" id="lyricsDrawer" aria-label="Letra da música" aria-hidden="true">
     <div class="lyrics-header">
@@ -262,6 +319,15 @@
 
       <div class="player-center">
         <div class="player-transport">
+          <button type="button" class="player-mode-btn" id="playerShuffleBtn" aria-pressed="false" aria-label="Modo aleatório" title="Aleatório">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 3 21 3 21 8"></polyline>
+              <line x1="4" y1="20" x2="21" y2="3"></line>
+              <polyline points="21 16 21 21 16 21"></polyline>
+              <line x1="15" y1="15" x2="21" y2="21"></line>
+              <line x1="4" y1="4" x2="9" y2="9"></line>
+            </svg>
+          </button>
           <button type="button" class="player-skip-btn" id="playerPrevBtn" disabled aria-label="Música anterior" title="Anterior">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
               <rect x="4" y="5" width="2.8" height="14" rx="1"></rect>
@@ -278,6 +344,15 @@
               <polygon points="4 5 15 12 4 19 4 5"></polygon>
               <rect x="17.2" y="5" width="2.8" height="14" rx="1"></rect>
             </svg>
+          </button>
+          <button type="button" class="player-mode-btn" id="playerRepeatBtn" data-repeat="off" aria-label="Modo repetir: desligado" title="Repetir (desligado)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+            <span class="repeat-one-dot" aria-hidden="true">1</span>
           </button>
         </div>
         <div class="progress-wrap">
@@ -297,6 +372,9 @@
         <button type="button" class="icon-btn" id="playerVideoJumpBtn" hidden title="Ir para o videoclipe">
           Clipe ↑
         </button>
+        <button type="button" class="icon-btn" id="playerQueueBtn" aria-expanded="false" title="Fila e histórico">
+          Fila
+        </button>
         <button type="button" class="icon-btn player-lyrics-btn" id="playerLyricsBtn" disabled aria-expanded="false">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 6h16"></path>
@@ -304,6 +382,9 @@
             <path d="M4 18h8"></path>
           </svg>
           Letra
+        </button>
+        <button type="button" class="icon-btn" id="playerShareBtn" disabled title="Compartilhar link desta música">
+          Compartilhar
         </button>
         <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer" class="icon-btn" id="playerYtLink" style="pointer-events: none; opacity: 0.45;">
           YouTube ↗
