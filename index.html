@@ -54,12 +54,12 @@
     <section class="hero" id="heroSection">
       <div class="hero-copy">
         <div>
-          <span class="eyebrow">● Descoberta Musical Curada + Busca Ao Vivo</span>
+          <span class="eyebrow">● Descoberta Musical Curada + YouTube Integrado</span>
           <h1>
             Descubra novos sons de <span class="accent-rock">Rock</span> e <span class="accent-rap">Rap</span> sem sair do ritmo.
           </h1>
           <p>
-            Explore clássicos essenciais, lados B e cena nacional com prévia de áudio de 30 segundos, filtro por vibe e busca ao vivo para encontrar seu próximo vício musical.
+            Ouça faixas completas direto no player integrado do YouTube, acompanhe a letra sincronizada em relevo e explore novos artistas com busca ao vivo.
           </p>
         </div>
 
@@ -122,6 +122,17 @@
     </section>
   </main>
 
+  <!-- Mini-Player Integrado do YouTube (faixa completa) -->
+  <aside class="yt-dock" id="ytDock" aria-label="Player integrado do YouTube" aria-hidden="true">
+    <div class="yt-dock-bar">
+      <span class="yt-dock-label">● YouTube • Faixa Completa</span>
+      <button type="button" class="nudge-btn" id="ytToggleSizeBtn" title="Minimizar ou expandir vídeo">Ocultar vídeo</button>
+    </div>
+    <div class="yt-frame-shell" id="ytFrameShell">
+      <div id="ytPlayerMount"></div>
+    </div>
+  </aside>
+
   <!-- Painel de Letra -->
   <aside class="lyrics-drawer" id="lyricsDrawer" aria-label="Letra da música" aria-hidden="true">
     <div class="lyrics-header">
@@ -177,7 +188,10 @@
           </svg>
         </div>
         <div class="player-info">
-          <div class="player-title" id="playerTitle">Escolha uma faixa para ouvir a prévia</div>
+          <div class="player-title-row">
+            <div class="player-title" id="playerTitle">Escolha uma faixa para ouvir</div>
+            <span class="player-mode-badge" id="playerModeBadge" hidden>Completa</span>
+          </div>
           <div class="player-artist" id="playerArtist">Clique no play de qualquer card ou em Me Surpreenda</div>
         </div>
       </div>
@@ -220,6 +234,7 @@
   <audio id="audioPlayer" playsinline webkit-playsinline preload="auto" style="display:none;"></audio>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="https://www.youtube.com/iframe_api"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
 </body>

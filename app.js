@@ -11,6 +11,7 @@
     savedMap: loadSaved(),
     spotlightId: null,
     currentTrack: null,
+    playbackEngine: 'none', // 'youtube' | 'audio' | 'none'
     isPlaying: false,
     loadingId: null,
     lyricsOpen: false,
@@ -22,7 +23,13 @@
   };
 
   const lyricsCache = new Map();
+  const ytLookupCache = new Map();
   let lyricsReqSeq = 0;
+  let ytApiConfigured = false;
+  let ytPlayer = null;
+  let ytReady = false;
+  let pendingYtVideoId = null;
+  let ytTickTimer = null;
 
   // Elemento <audio playsinline> no DOM (essencial para reproducao no iOS/WebKit)
   const audio = document.getElementById('audioPlayer') || new Audio();
@@ -91,6 +98,7 @@
     trackGrid: document.getElementById('trackGrid'),
     playerThumb: document.getElementById('playerThumb'),
     playerTitle: document.getElementById('playerTitle'),
+    playerModeBadge: document.getElementById('playerModeBadge'),
     playerArtist: document.getElementById('playerArtist'),
     playerPlayBtn: document.getElementById('playerPlayBtn'),
     progressTrack: document.getElementById('progressTrack'),
@@ -101,6 +109,8 @@
     eqBars: document.getElementById('eqBars'),
     playerLyricsBtn: document.getElementById('playerLyricsBtn'),
     playerYtLink: document.getElementById('playerYtLink'),
+    ytDock: document.getElementById('ytDock'),
+    ytToggleSizeBtn: document.getElementById('ytToggleSizeBtn'),
     lyricsDrawer: document.getElementById('lyricsDrawer'),
     lyricsTitle: document.getElementById('lyricsTitle'),
     lyricsArtist: document.getElementById('lyricsArtist'),
@@ -131,6 +141,9 @@
   }
 
   function ytSearchUrl(track) {
+    if (track && track.youtubeId) {
+      return `https://www.youtube.com/watch?v=${encodeURIComponent(track.youtubeId)}`;
+    }
     return 'https://www.youtube.com/results?search_query=' +
       encodeURIComponent(`${track.artist} ${track.title}`);
   }
@@ -340,8 +353,216 @@
     );
   }
 
-  // Inicia reproducao de forma sincrona dentro do gesto do usuario sempre que possivel (critico no iOS)
+  // ===== Motor YouTube IFrame API (musica completa) =====
+  function stopYtTicker() {
+    if (ytTickTimer) {
+      clearInterval(ytTickTimer);
+      ytTickTimer = null;
+    }
+  }
+
+  function startYtTicker() {
+    stopYtTicker();
+    ytTickTimer = setInterval(() => {
+      if (state.playbackEngine !== 'youtube' || !ytPlayer || !ytReady) return;
+      try {
+        const cur = ytPlayer.getCurrentTime ? ytPlayer.getCurrentTime() : 0;
+        const dur = ytPlayer.getDuration ? ytPlayer.getDuration() : 0;
+        if (dur > 0) {
+          const pct = Math.min(100, (cur / dur) * 100);
+          els.progressFill.style.width = `${pct}%`;
+          els.timeCurrent.textContent = formatTime(cur);
+          els.timeDuration.textContent = formatTime(dur);
+        }
+        updateActiveLyricLine(false);
+      } catch {
+        // ignora enquanto iframe troca de video
+      }
+    }, 250);
+  }
+
+  function setYtDockVisible(visible) {
+    els.ytDock.classList.toggle('active', Boolean(visible));
+    els.ytDock.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  }
+
+  function getCurrentPlaybackTime() {
+    if (state.playbackEngine === 'youtube' && ytPlayer && ytReady && ytPlayer.getCurrentTime) {
+      try {
+        return ytPlayer.getCurrentTime() || 0;
+      } catch {
+        return 0;
+      }
+    }
+    return isSilentUnlockSrc() ? 0 : (audio.currentTime || 0);
+  }
+
+  function createOrLoadYtPlayer(videoId) {
+    if (!videoId) return;
+    if (ytPlayer && ytReady) {
+      try {
+        ytPlayer.loadVideoById(videoId);
+        ytPlayer.playVideo();
+      } catch {
+        pendingYtVideoId = videoId;
+      }
+      return;
+    }
+
+    pendingYtVideoId = videoId;
+    if (window.YT && window.YT.Player && !ytPlayer) {
+      initYtPlayerInstance(videoId);
+    }
+  }
+
+  function initYtPlayerInstance(videoId) {
+    if (ytPlayer || !window.YT || !window.YT.Player) return;
+    const playerVars = {
+      autoplay: 1,
+      playsinline: 1,
+      rel: 0,
+      modestbranding: 1,
+      enablejsapi: 1
+    };
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      playerVars.origin = location.origin;
+    }
+
+    ytPlayer = new window.YT.Player('ytPlayerMount', {
+      width: '100%',
+      height: '100%',
+      videoId,
+      playerVars,
+      events: {
+        onReady: () => {
+          ytReady = true;
+          try {
+            ytPlayer.setVolume(Math.round(Number(els.volumeSlider.value) * 100));
+          } catch {}
+          if (pendingYtVideoId && pendingYtVideoId !== videoId) {
+            ytPlayer.loadVideoById(pendingYtVideoId);
+          } else {
+            ytPlayer.playVideo();
+          }
+          pendingYtVideoId = null;
+        },
+        onStateChange: (ev) => {
+          if (state.playbackEngine !== 'youtube') return;
+          const YTState = window.YT ? window.YT.PlayerState : {};
+          if (ev.data === YTState.PLAYING) {
+            state.isPlaying = true;
+            startYtTicker();
+            updatePlayerUI();
+            renderAll();
+          } else if (ev.data === YTState.PAUSED) {
+            state.isPlaying = false;
+            stopYtTicker();
+            updatePlayerUI();
+            renderAll();
+          } else if (ev.data === YTState.ENDED) {
+            state.isPlaying = false;
+            stopYtTicker();
+            els.progressFill.style.width = '0%';
+            els.timeCurrent.textContent = '0:00';
+            updatePlayerUI();
+            renderAll();
+          }
+        },
+        onError: () => {
+          if (state.playbackEngine !== 'youtube' || !state.currentTrack) return;
+          const failedTrack = state.currentTrack;
+          failedTrack.youtubeBlocked = true;
+          stopYtTicker();
+          setYtDockVisible(false);
+          if (failedTrack.previewUrl) {
+            showToast('Vídeo indisponível para incorporação — tocando prévia de 30s.');
+            startTrackAudioSync(failedTrack);
+          } else {
+            state.isPlaying = false;
+            updatePlayerUI();
+            renderAll();
+            showToast('Vídeo bloqueado para incorporação — use o botão YouTube ↗.');
+          }
+        }
+      }
+    });
+  }
+
+  window.onYouTubeIframeAPIReady = () => {
+    if (pendingYtVideoId && !ytPlayer) {
+      initYtPlayerInstance(pendingYtVideoId);
+    }
+  };
+
+  async function checkYoutubeApiStatus() {
+    if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+    try {
+      const res = await fetch('/api/youtube?status=1');
+      if (res.ok) {
+        const data = await res.json();
+        ytApiConfigured = Boolean(data && data.configured);
+      }
+    } catch {
+      ytApiConfigured = false;
+    }
+  }
+
+  async function lookupYoutubeVideoId(track) {
+    if (track.youtubeId) return track.youtubeId;
+    if (!ytApiConfigured) return null;
+    const key = `${normalizeText(track.artist)}::${normalizeText(track.title)}`;
+    if (ytLookupCache.has(key)) return ytLookupCache.get(key);
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3500);
+      const res = await fetch(`/api/youtube?q=${encodeURIComponent(`${track.artist} ${track.title} official`)}`, {
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const vid = data && data.videoId ? data.videoId : null;
+      ytLookupCache.set(key, vid);
+      if (vid) track.youtubeId = vid;
+      return vid;
+    } catch {
+      return null;
+    }
+  }
+
+  function startYoutubeTrack(track) {
+    if (!audio.paused) {
+      try {
+        audio.pause();
+      } catch {}
+    }
+    state.playbackEngine = 'youtube';
+    state.currentTrack = track;
+    state.lyricsSyncOffset = 0;
+    state.activeLyricIndex = -1;
+    state.isPlaying = true;
+    els.progressFill.style.width = '0%';
+    els.timeCurrent.textContent = '0:00';
+    els.timeDuration.textContent = '--:--';
+
+    setYtDockVisible(true);
+    updatePlayerUI();
+    renderAll();
+    loadLyricsForTrack(track);
+    createOrLoadYtPlayer(track.youtubeId);
+  }
+
+  // Inicia reproducao de previa 30s de forma sincrona dentro do gesto do usuario (fallback iTunes / iOS)
   function startTrackAudioSync(track) {
+    stopYtTicker();
+    setYtDockVisible(false);
+    if (ytPlayer && ytReady && ytPlayer.pauseVideo) {
+      try {
+        ytPlayer.pauseVideo();
+      } catch {}
+    }
+
+    state.playbackEngine = 'audio';
     state.currentTrack = track;
     state.lyricsSyncOffset = 0;
     state.activeLyricIndex = -1;
@@ -375,33 +596,82 @@
     }
   }
 
-  // Audio playback
+  function toggleCurrentPlayback() {
+    if (!state.currentTrack) return;
+
+    if (state.playbackEngine === 'youtube') {
+      if (!ytPlayer || !ytReady) {
+        if (state.currentTrack.youtubeId) createOrLoadYtPlayer(state.currentTrack.youtubeId);
+        return;
+      }
+      if (state.isPlaying) {
+        ytPlayer.pauseVideo();
+      } else {
+        ytPlayer.playVideo();
+      }
+      return;
+    }
+
+    if (!audio.src || isSilentUnlockSrc()) {
+      playOrToggleTrack(state.currentTrack.id);
+      return;
+    }
+    if (audio.paused) {
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => showToast('Toque novamente no ▶ para iniciar o som.'));
+      }
+    } else {
+      audio.pause();
+    }
+  }
+
+  // Audio / YouTube playback unificado
   function playOrToggleTrack(trackId) {
     const track = findTrackById(trackId);
     if (!track) return;
 
-    if (state.currentTrack && state.currentTrack.id === track.id && audio.src && !isSilentUnlockSrc()) {
-      if (audio.paused) {
-        const p = audio.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => showToast('Toque novamente no ▶ para iniciar o som.'));
-        }
-      } else {
-        audio.pause();
-      }
+    if (state.currentTrack && state.currentTrack.id === track.id && state.playbackEngine !== 'none') {
+      toggleCurrentPlayback();
       return;
     }
 
     const myReq = ++playReqSeq;
 
-    // Caminho rapido 100% sincrono (zero await antes de audio.play() — ideal para iOS Safari)
+    // 1. Prioridade: Faixa completa via YouTube IFrame Player (100% sincrono no toque!)
+    if (track.youtubeId && !track.youtubeBlocked) {
+      state.loadingId = null;
+      startYoutubeTrack(track);
+      return;
+    }
+
+    // 2. Se YOUTUBE_API_KEY estiver ativa na Vercel, busca o video completo para faixas da busca ao vivo
+    if (ytApiConfigured && !track.youtubeBlocked) {
+      unlockAudioSync();
+      state.loadingId = track.id;
+      renderAll();
+      lookupYoutubeVideoId(track).then((vid) => {
+        if (myReq !== playReqSeq) return;
+        state.loadingId = null;
+        if (vid) {
+          startYoutubeTrack(track);
+        } else if (track.previewUrl) {
+          startTrackAudioSync(track);
+        } else {
+          renderAll();
+          showToast('Faixa indisponível aqui — use o botão YouTube ↗.');
+        }
+      });
+      return;
+    }
+
+    // 3. Fallback: previa de 30s do iTunes (100% sincrono se ja hidratada)
     if (track.previewUrl) {
       state.loadingId = null;
       startTrackAudioSync(track);
       return;
     }
 
-    // Se ainda nao tem previewUrl, desbloqueia o <audio> SINCRONAMENTE dentro do toque antes do fetch
     unlockAudioSync();
     state.loadingId = track.id;
     renderAll();
@@ -603,6 +873,9 @@
       if (state.syncedLines.length) {
         els.lyricsSyncControls.hidden = false;
         els.lyricsSyncHint.hidden = false;
+        els.lyricsSyncHint.textContent = state.playbackEngine === 'youtube'
+          ? 'Sincronizada com a música inteira — clique em qualquer verso para pular direto para ele.'
+          : 'Dica: se a prévia de 30s começar no meio da música, clique no verso que está tocando para alinhar.';
         const genreClass = track && track.genre === 'rap' ? 'rap' : 'rock';
         els.lyricsContent.innerHTML =
           '<div class="lyrics-lines">' +
@@ -636,7 +909,7 @@
 
   function updateActiveLyricLine(forceScroll = false) {
     if (!state.syncedLines.length) return;
-    const effectiveTime = (audio.currentTime || 0) + state.lyricsSyncOffset;
+    const effectiveTime = getCurrentPlaybackTime() + state.lyricsSyncOffset;
 
     let activeIdx = 0;
     for (let i = 0; i < state.syncedLines.length; i++) {
@@ -662,7 +935,7 @@
   }
 
   audio.addEventListener('play', () => {
-    if (isSilentUnlockSrc()) return;
+    if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     audioUnlocked = true;
     state.isPlaying = true;
     updatePlayerUI();
@@ -670,14 +943,14 @@
   });
 
   audio.addEventListener('pause', () => {
-    if (isSilentUnlockSrc()) return;
+    if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     state.isPlaying = false;
     updatePlayerUI();
     renderAll();
   });
 
   audio.addEventListener('ended', () => {
-    if (isSilentUnlockSrc()) return;
+    if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     state.isPlaying = false;
     els.progressFill.style.width = '0%';
     els.timeCurrent.textContent = '0:00';
@@ -686,7 +959,7 @@
   });
 
   audio.addEventListener('error', () => {
-    if (isSilentUnlockSrc()) return;
+    if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     state.isPlaying = false;
     updatePlayerUI();
     renderAll();
@@ -694,7 +967,7 @@
   });
 
   audio.addEventListener('timeupdate', () => {
-    if (isSilentUnlockSrc()) return;
+    if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     const dur = audio.duration || 30;
     const pct = Math.min(100, (audio.currentTime / dur) * 100);
     els.progressFill.style.width = `${pct}%`;
@@ -710,6 +983,13 @@
     els.playerTitle.textContent = t.title;
     els.playerArtist.textContent = `${t.artist}${t.subgenre ? ' • ' + t.subgenre : ''}`;
     els.playerPlayBtn.disabled = false;
+
+    if (els.playerModeBadge) {
+      els.playerModeBadge.hidden = false;
+      const isFull = state.playbackEngine === 'youtube';
+      els.playerModeBadge.textContent = isFull ? 'Completa' : 'Prévia 30s';
+      els.playerModeBadge.classList.toggle('preview', !isFull);
+    }
 
     if (t.artwork) {
       els.playerThumb.innerHTML = `<img src="${escapeHtml(t.artwork)}" alt="${escapeHtml(t.title)}" />`;
@@ -752,9 +1032,9 @@
     let candidates = pool.filter((t) => t.id !== state.spotlightId);
     if (!candidates.length) candidates = pool;
 
-    // Ao clicar em "Me Surpreenda", prioriza faixas com previewUrl ja carregado para tocar instantaneamente no iOS
+    // Ao clicar em "Me Surpreenda", prioriza faixas prontas para tocar instantaneamente
     if (autoPlay) {
-      const readyCandidates = candidates.filter((t) => Boolean(t.previewUrl));
+      const readyCandidates = candidates.filter((t) => Boolean(t.youtubeId || t.previewUrl));
       if (readyCandidates.length) candidates = readyCandidates;
     }
 
@@ -803,7 +1083,7 @@
       <p class="spotlight-why ${track.genre}">${escapeHtml(track.whyListen)}</p>
       <div class="spotlight-actions">
         <button type="button" class="btn-primary" style="padding: 10px 16px; font-size: 0.86rem;" data-play="${escapeHtml(track.id)}">
-          ${isLoading ? 'Carregando...' : isPlayingThis ? '❚❚ Pausar prévia' : '▶ Ouvir prévia (30s)'}
+          ${isLoading ? 'Carregando...' : isPlayingThis ? '❚❚ Pausar' : track.youtubeId ? '▶ Ouvir completa' : '▶ Ouvir prévia (30s)'}
         </button>
         <button type="button" class="btn-secondary ${isSaved ? 'saved' : ''}" style="padding: 10px 14px; font-size: 0.84rem;" data-save="${escapeHtml(track.id)}">
           ${isSaved ? '★ Salva' : '☆ Salvar'}
@@ -1139,33 +1419,45 @@
 
   // Controles do player
   els.playerPlayBtn.addEventListener('click', () => {
-    if (!state.currentTrack) return;
-    if (!audio.src || isSilentUnlockSrc()) {
-      playOrToggleTrack(state.currentTrack.id);
-      return;
-    }
-    if (audio.paused) {
-      const p = audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => showToast('Toque novamente no ▶ para iniciar o áudio.'));
-      }
-    } else {
-      audio.pause();
-    }
+    toggleCurrentPlayback();
+  });
+
+  els.ytToggleSizeBtn.addEventListener('click', () => {
+    const collapsed = els.ytDock.classList.toggle('collapsed');
+    els.ytToggleSizeBtn.textContent = collapsed ? 'Mostrar vídeo' : 'Ocultar vídeo';
   });
 
   els.volumeSlider.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
     try {
-      audio.volume = Number(e.target.value);
+      audio.volume = val;
     } catch {
       // volume controlado pelos botoes fisicos no iOS
+    }
+    if (ytPlayer && ytReady && ytPlayer.setVolume) {
+      try {
+        ytPlayer.setVolume(Math.round(val * 100));
+      } catch {}
     }
   });
 
   function seekFromClientX(clientX) {
-    if (!audio.duration || isSilentUnlockSrc()) return;
     const rect = els.progressTrack.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+
+    if (state.playbackEngine === 'youtube' && ytPlayer && ytReady && ytPlayer.getDuration) {
+      const dur = ytPlayer.getDuration();
+      if (dur > 0) {
+        const target = ratio * dur;
+        ytPlayer.seekTo(target, true);
+        els.progressFill.style.width = `${ratio * 100}%`;
+        els.timeCurrent.textContent = formatTime(target);
+        updateActiveLyricLine(true);
+      }
+      return;
+    }
+
+    if (!audio.duration || isSilentUnlockSrc()) return;
     audio.currentTime = ratio * audio.duration;
   }
 
@@ -1183,13 +1475,21 @@
 
   els.lyricsCloseBtn.addEventListener('click', () => setLyricsOpen(false));
 
-  // Clique em qualquer verso sincronizado alinha imediatamente o destaque com a previa
+  // No YouTube completo: clicar num verso pula a musica direto para ele; na previa 30s: alinha o offset
   els.lyricsContent.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-lyric-idx]');
     if (!btn || !state.syncedLines.length) return;
     const idx = Number(btn.dataset.lyricIdx);
     const line = state.syncedLines[idx];
     if (!line) return;
+
+    if (state.playbackEngine === 'youtube' && ytPlayer && ytReady && ytPlayer.seekTo) {
+      const target = Math.max(0, line.time - state.lyricsSyncOffset);
+      ytPlayer.seekTo(target, true);
+      updateActiveLyricLine(true);
+      return;
+    }
+
     state.lyricsSyncOffset = line.time - (audio.currentTime || 0);
     updateActiveLyricLine(true);
     showToast('Letra alinhada neste verso!');
@@ -1243,4 +1543,5 @@
   pickSpotlight(false);
   renderCatalog();
   hydrateVisibleCovers();
+  checkYoutubeApiStatus();
 })();

@@ -1,4 +1,4 @@
-// Curadoria inicial de descobertas — Rock & Rap
+// Curadoria inicial de descobertas — Rock & Rap (com vídeos oficiais verificados no YouTube)
 window.CURATED_TRACKS = [
   // ROCK
   {
@@ -10,6 +10,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Alt Metal',
     vibe: 'Noturno',
+    youtubeId: 'KvknOXGPzCQ',
     whyListen: 'Guitarras pesadas misturadas com atmosfera shoegaze hipnótica — um clássico obrigatório para ouvir à noite.',
     palette: ['#2c1635', '#ff3b30']
   },
@@ -22,6 +23,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Stoner Rock',
     vibe: 'Energético',
+    youtubeId: 's88r_q7oufE',
     whyListen: 'Riff seco, bateria explosiva de Dave Grohl e groove viciante que define o rock moderno de deserto.',
     palette: ['#3d0c02', '#ff6b2c']
   },
@@ -34,6 +36,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Grunge',
     vibe: 'Introspectivo',
+    youtubeId: 'G23iLGhh9lo',
     whyListen: 'Um dos momentos mais emocionais e crus do grunge dos anos 90, com violão melancólico e voz arrepiante.',
     palette: ['#1c2833', '#d35400']
   },
@@ -46,6 +49,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Indie / Hardcore',
     vibe: 'Energético',
+    youtubeId: 'C5_QkWHzOa0',
     whyListen: 'Hardcore melódico renovado com refrão gigante e energia solar — porta de entrada para o rock atual.',
     palette: ['#4a154b', '#ff4d8d']
   },
@@ -58,6 +62,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Indie Rock',
     vibe: 'Noturno',
+    youtubeId: 'VQH8ZTgna3Q',
     whyListen: 'Bateria com pegada hip-hop, baixo marcante e guitarra suja num dos riffs mais reconhecíveis da década.',
     palette: ['#18181b', '#ef4444']
   },
@@ -70,6 +75,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Rock Clássico',
     vibe: 'Clássico',
+    youtubeId: 'Qr0-7Ds79zo',
     whyListen: 'Construção cinematográfica e um dos solos de guitarra mais expressivos da história do rock.',
     palette: ['#0f172a', '#f97316']
   },
@@ -82,6 +88,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Post-Punk',
     vibe: 'Noturno',
+    youtubeId: '5BIElTtN6Fs',
     whyListen: 'Linha de baixo frenética e clima sombrio que moldou gerações inteiras de bandas alternativas.',
     palette: ['#111827', '#e11d48']
   },
@@ -94,6 +101,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Grunge',
     vibe: 'Introspectivo',
+    youtubeId: '3mbBbFH9fAg',
     whyListen: 'Psicodelia sombria encontra peso grunge e o alcance vocal inconfundível de Chris Cornell.',
     palette: ['#2e1065', '#fb923c']
   },
@@ -106,6 +114,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Rock Nacional',
     vibe: 'Clássico',
+    youtubeId: 'HzbOhR_b0XM',
     whyListen: 'Mistura certeira de rock, skate punk e gingado brasileiro que atravessa gerações sem envelhecer.',
     palette: ['#1e293b', '#f43f5e']
   },
@@ -118,6 +127,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Psicodélico',
     vibe: 'Pesado',
+    youtubeId: 'LnKUD_OztRE',
     whyListen: 'Baixo fuzz esmagador e sintetizadores psicodélicos em uma faixa com cara de clássico instantâneo.',
     palette: ['#3b0764', '#f59e0b']
   },
@@ -130,6 +140,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Rap Metal',
     vibe: 'Pesado',
+    youtubeId: '3L4YrGaR8E4',
     whyListen: 'A ponte definitiva entre rock pesado e rap de protesto, com Tom Morello transformando guitarra em toca-discos.',
     palette: ['#450a0a', '#ef4444']
   },
@@ -142,6 +153,7 @@ window.CURATED_TRACKS = [
     genre: 'rock',
     subgenre: 'Indie Rock',
     vibe: 'Energético',
+    youtubeId: 'b8-tXG8KrWs',
     whyListen: 'Guitarras entrelaçadas com precisão cirúrgica e urgência garage rock do primeiro ao último segundo.',
     palette: ['#1f1229', '#fb7185']
   },
@@ -156,6 +168,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Rap Nacional',
     vibe: 'Clássico',
+    youtubeId: '2LQSFLTiwS8',
     whyListen: 'Narrativa contundente, batida minimalista e peso histórico — marco absoluto da música brasileira.',
     palette: ['#1e1b4b', '#a855f7']
   },
@@ -168,6 +181,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Rap Nacional',
     vibe: 'Introspectivo',
+    youtubeId: '0z55pSGWSxo',
     whyListen: 'Flow inconfundível e poesia direta sobre vivência, resistência e esperança nas ruas de São Paulo.',
     palette: ['#172554', '#eab308']
   },
@@ -180,6 +194,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'West Coast',
     vibe: 'Pesado',
+    youtubeId: '10yrPDf92hY',
     whyListen: 'Virada de beat cinematográfica, tensão constante e uma das entregas líricas mais intensas do hip-hop.',
     palette: ['#311042', '#c084fc']
   },
@@ -192,6 +207,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Underground',
     vibe: 'Noturno',
+    youtubeId: 'dERcdvcXuE0',
     whyListen: 'Sample genial de guitarra soul, rimas afiadas e humor ácido do supervilão do rap underground.',
     palette: ['#14532d', '#f59e0b']
   },
@@ -204,6 +220,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Boom Bap',
     vibe: 'Clássico',
+    youtubeId: 'hI8A14Qcv68',
     whyListen: 'Piano sombrio de DJ Premier com versos visuais que redefiniram a escrita no hip-hop nova-iorquino.',
     palette: ['#1e1b4b', '#f97316']
   },
@@ -216,6 +233,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Experimental',
     vibe: 'Pesado',
+    youtubeId: 'mdCyzJT59nw',
     whyListen: 'Sintetizadores distorcidos, atmosfera punk-rap e explosão sonora para quem curte hip-hop fora da caixa.',
     palette: ['#4c1d95', '#f472b6']
   },
@@ -228,6 +246,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Rap Nacional',
     vibe: 'Energético',
+    youtubeId: '0D84LFKiGbo',
     whyListen: 'Entrega feroz, punchlines memoráveis e energia de palco que virou hino da nova geração do rap BR.',
     palette: ['#3b0764', '#facc15']
   },
@@ -240,6 +259,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Contemporâneo',
     vibe: 'Energético',
+    youtubeId: 'Y19q-7VN2WI',
     whyListen: 'Cadência acrobática, sample clássico de Mos Def e troca de ritmo impecável na segunda metade.',
     palette: ['#1e293b', '#a855f7']
   },
@@ -252,6 +272,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Jazz Rap',
     vibe: 'Noturno',
+    youtubeId: 'WHRnvjCkTsw',
     whyListen: 'Jazz suave, baixo aveludado e química perfeita nos microfones para descobrir o lado mais chill do rap.',
     palette: ['#064e3b', '#c084fc']
   },
@@ -264,6 +285,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Southern Rap',
     vibe: 'Clássico',
+    youtubeId: 'IoBvwQClnrE',
     whyListen: 'Batida espacial e dois dos MCs mais criativos da história abrindo novos caminhos para o rap do sul.',
     palette: ['#1e1b4b', '#38bdf8']
   },
@@ -276,6 +298,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Trap',
     vibe: 'Noturno',
+    youtubeId: 'BuNBLjJzRoo',
     whyListen: 'Produção psicodélica em dois atos que mostra o trap no auge da ambição atmosférica.',
     palette: ['#2e1065', '#f59e0b']
   },
@@ -288,6 +311,7 @@ window.CURATED_TRACKS = [
     genre: 'rap',
     subgenre: 'Rap Nacional',
     vibe: 'Energético',
+    youtubeId: 'ESYs8QxG6ao',
     whyListen: 'Força lírica e instrumental pulsante com Rael — perfeita para começar o dia no gás.',
     palette: ['#312e81', '#fbbf24']
   }
