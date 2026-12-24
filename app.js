@@ -24,8 +24,46 @@
   const lyricsCache = new Map();
   let lyricsReqSeq = 0;
 
-  const audio = new Audio();
-  audio.volume = 0.8;
+  // Elemento <audio playsinline> no DOM (essencial para reproducao no iOS/WebKit)
+  const audio = document.getElementById('audioPlayer') || new Audio();
+  audio.playsInline = true;
+  audio.setAttribute('playsinline', '');
+  audio.setAttribute('webkit-playsinline', '');
+  try {
+    audio.volume = 0.8;
+  } catch {
+    // volume e somente leitura no iOS
+  }
+
+  // WAV silencioso minimo para desbloquear sessao de audio no iOS de forma sincrona dentro do toque
+  const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+  let audioUnlocked = false;
+  let playReqSeq = 0;
+
+  function isSilentUnlockSrc() {
+    return Boolean(audio.currentSrc && audio.currentSrc.startsWith('data:')) ||
+      Boolean(audio.src && audio.src.startsWith('data:'));
+  }
+
+  function unlockAudioSync() {
+    if (audioUnlocked) return;
+    try {
+      audio.src = SILENT_WAV;
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          audioUnlocked = true;
+          if (isSilentUnlockSrc()) {
+            audio.pause();
+          }
+        }).catch(() => {});
+      } else {
+        audioUnlocked = true;
+      }
+    } catch {
+      // segue normalmente
+    }
+  }
 
   // DOM refs
   const els = {
@@ -193,9 +231,14 @@
     });
   }
 
+  function toHttps(url) {
+    if (!url) return '';
+    return String(url).replace(/^http:\/\//i, 'https://');
+  }
+
   function upgradeArtwork(url) {
     if (!url) return '';
-    return url.replace(/100x100bb/i, '600x600bb');
+    return toHttps(url).replace(/100x100bb/i, '600x600bb');
   }
 
   function mapItunesItem(item) {
@@ -214,7 +257,7 @@
       vibe: 'Ao vivo',
       whyListen: item.collectionName ? `Álbum: ${item.collectionName}` : 'Resultado da busca ao vivo com prévia de 30s.',
       artwork: upgradeArtwork(item.artworkUrl100),
-      previewUrl: item.previewUrl || '',
+      previewUrl: toHttps(item.previewUrl || ''),
       palette: genre === 'rap' ? ['#2e1065', '#a855f7'] : ['#3d0c02', '#ff4438']
     };
   }
@@ -230,7 +273,7 @@
         const best = results.find((r) => r.previewUrl) || results[0];
         if (best) {
           if (best.artworkUrl100) track.artwork = upgradeArtwork(best.artworkUrl100);
-          if (best.previewUrl) track.previewUrl = best.previewUrl;
+          if (best.previewUrl) track.previewUrl = toHttps(best.previewUrl);
         }
       } catch {
         // segue com fallback visual e link do YouTube
@@ -243,16 +286,48 @@
     return p;
   }
 
-  // Hidratação gentil em segundo plano das primeiras capas visíveis
-  async function hydrateVisibleCovers() {
-    const list = getFilteredTracks().slice(0, 8);
-    for (const track of list) {
-      if (!track.artwork) {
-        await hydrateTrack(track);
-        renderCatalog();
-        if (state.spotlightId === track.id) renderSpotlight();
-        await new Promise((r) => setTimeout(r, 220));
+  // Atualiza apenas a capa no DOM sem destruir os botoes (evita perder toques no iOS)
+  function patchCardArtwork(track) {
+    if (!track || !track.artwork) return;
+    document.querySelectorAll(`[data-card-id="${CSS.escape(track.id)}"] .card-art-wrap`).forEach((wrap) => {
+      const fallback = wrap.querySelector('.art-fallback');
+      if (fallback) {
+        const img = document.createElement('img');
+        img.src = track.artwork;
+        img.alt = track.title;
+        img.loading = 'lazy';
+        fallback.replaceWith(img);
       }
+    });
+    if (state.spotlightId === track.id) {
+      const spotArt = els.spotlightCard.querySelector('.spotlight-art .art-fallback');
+      if (spotArt) {
+        const img = document.createElement('img');
+        img.src = track.artwork;
+        img.alt = track.title;
+        spotArt.replaceWith(img);
+      }
+    }
+  }
+
+  // Hidratacao em segundo plano de todas as faixas (priorizando as visiveis) para ter previewUrl pronto no 1o toque
+  let hydrationRunning = false;
+  async function hydrateVisibleCovers() {
+    if (hydrationRunning) return;
+    hydrationRunning = true;
+    try {
+      const visible = getFilteredTracks();
+      const rest = state.tracks.filter((t) => !visible.includes(t));
+      const ordered = [...visible, ...rest];
+      for (const track of ordered) {
+        if (!track.previewUrl || !track.artwork) {
+          await hydrateTrack(track);
+          patchCardArtwork(track);
+          await new Promise((r) => setTimeout(r, 180));
+        }
+      }
+    } finally {
+      hydrationRunning = false;
     }
   }
 
@@ -265,53 +340,84 @@
     );
   }
 
+  // Inicia reproducao de forma sincrona dentro do gesto do usuario sempre que possivel (critico no iOS)
+  function startTrackAudioSync(track) {
+    state.currentTrack = track;
+    state.lyricsSyncOffset = 0;
+    state.activeLyricIndex = -1;
+    audio.src = track.previewUrl;
+    audio.load();
+    const playPromise = audio.play();
+
+    updatePlayerUI();
+    // Carrega a letra em segundo plano sem abrir automaticamente (so abre se o usuario clicar em "Letra")
+    loadLyricsForTrack(track);
+
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          audioUnlocked = true;
+          state.isPlaying = true;
+          updatePlayerUI();
+          renderAll();
+        })
+        .catch(() => {
+          state.isPlaying = false;
+          updatePlayerUI();
+          renderAll();
+          showToast('Toque no botão ▶ do player abaixo para iniciar o som no iOS.');
+        });
+    } else {
+      audioUnlocked = true;
+      state.isPlaying = true;
+      updatePlayerUI();
+      renderAll();
+    }
+  }
+
   // Audio playback
-  async function playOrToggleTrack(trackId) {
+  function playOrToggleTrack(trackId) {
     const track = findTrackById(trackId);
     if (!track) return;
 
-    if (state.currentTrack && state.currentTrack.id === track.id && audio.src) {
+    if (state.currentTrack && state.currentTrack.id === track.id && audio.src && !isSilentUnlockSrc()) {
       if (audio.paused) {
-        audio.play().catch(() => {});
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => showToast('Toque novamente no ▶ para iniciar o som.'));
+        }
       } else {
         audio.pause();
       }
       return;
     }
 
-    state.loadingId = track.id;
-    renderAll();
+    const myReq = ++playReqSeq;
 
-    if (!track.previewUrl) {
-      await hydrateTrack(track);
-    }
-
-    state.loadingId = null;
-
-    if (!track.previewUrl) {
-      renderAll();
-      showToast('Prévia de 30s indisponível para esta faixa — use o botão YouTube ↗');
+    // Caminho rapido 100% sincrono (zero await antes de audio.play() — ideal para iOS Safari)
+    if (track.previewUrl) {
+      state.loadingId = null;
+      startTrackAudioSync(track);
       return;
     }
 
-    state.currentTrack = track;
-    state.lyricsSyncOffset = 0;
-    state.activeLyricIndex = -1;
-    audio.src = track.previewUrl;
-    updatePlayerUI();
-    // Carrega a letra em segundo plano sem abrir automaticamente (so abre se o usuario clicar em "Letra")
-    loadLyricsForTrack(track);
-
-    try {
-      await audio.play();
-      state.isPlaying = true;
-    } catch {
-      state.isPlaying = false;
-      showToast('Clique novamente no play para iniciar o áudio.');
-    }
-
-    updatePlayerUI();
+    // Se ainda nao tem previewUrl, desbloqueia o <audio> SINCRONAMENTE dentro do toque antes do fetch
+    unlockAudioSync();
+    state.loadingId = track.id;
     renderAll();
+
+    hydrateTrack(track).then(() => {
+      if (myReq !== playReqSeq) return;
+      state.loadingId = null;
+
+      if (!track.previewUrl) {
+        renderAll();
+        showToast('Prévia de 30s indisponível para esta faixa — use o botão YouTube ↗');
+        return;
+      }
+
+      startTrackAudioSync(track);
+    });
   }
 
   // ===== Sistema de Letras (com destaque sincronizado) =====
@@ -556,18 +662,22 @@
   }
 
   audio.addEventListener('play', () => {
+    if (isSilentUnlockSrc()) return;
+    audioUnlocked = true;
     state.isPlaying = true;
     updatePlayerUI();
     renderAll();
   });
 
   audio.addEventListener('pause', () => {
+    if (isSilentUnlockSrc()) return;
     state.isPlaying = false;
     updatePlayerUI();
     renderAll();
   });
 
   audio.addEventListener('ended', () => {
+    if (isSilentUnlockSrc()) return;
     state.isPlaying = false;
     els.progressFill.style.width = '0%';
     els.timeCurrent.textContent = '0:00';
@@ -575,7 +685,16 @@
     renderAll();
   });
 
+  audio.addEventListener('error', () => {
+    if (isSilentUnlockSrc()) return;
+    state.isPlaying = false;
+    updatePlayerUI();
+    renderAll();
+    showToast('Não foi possível carregar o áudio agora — tente outra faixa ou abra no YouTube.');
+  });
+
   audio.addEventListener('timeupdate', () => {
+    if (isSilentUnlockSrc()) return;
     const dur = audio.duration || 30;
     const pct = Math.min(100, (audio.currentTime / dur) * 100);
     els.progressFill.style.width = `${pct}%`;
@@ -632,14 +751,24 @@
     if (!pool.length) return;
     let candidates = pool.filter((t) => t.id !== state.spotlightId);
     if (!candidates.length) candidates = pool;
+
+    // Ao clicar em "Me Surpreenda", prioriza faixas com previewUrl ja carregado para tocar instantaneamente no iOS
+    if (autoPlay) {
+      const readyCandidates = candidates.filter((t) => Boolean(t.previewUrl));
+      if (readyCandidates.length) candidates = readyCandidates;
+    }
+
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
     state.spotlightId = chosen.id;
     renderSpotlight();
 
-    hydrateTrack(chosen).then(() => {
-      if (state.spotlightId === chosen.id) renderSpotlight();
-      if (autoPlay) playOrToggleTrack(chosen.id);
-    });
+    if (autoPlay) {
+      playOrToggleTrack(chosen.id);
+    } else if (!chosen.previewUrl || !chosen.artwork) {
+      hydrateTrack(chosen).then(() => {
+        if (state.spotlightId === chosen.id) renderSpotlight();
+      });
+    }
   }
 
   function renderSpotlight() {
@@ -720,7 +849,7 @@
         : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>';
 
     return `
-      <article class="track-card ${track.genre} ${isPlayingThis ? 'is-playing' : ''}">
+      <article class="track-card ${track.genre} ${isPlayingThis ? 'is-playing' : ''}" data-card-id="${escapeHtml(track.id)}">
         <div class="card-art-wrap">
           ${artHTML}
           <span class="genre-pill ${track.genre}">${escapeHtml(pillLabel)}</span>
@@ -1011,23 +1140,40 @@
   // Controles do player
   els.playerPlayBtn.addEventListener('click', () => {
     if (!state.currentTrack) return;
+    if (!audio.src || isSilentUnlockSrc()) {
+      playOrToggleTrack(state.currentTrack.id);
+      return;
+    }
     if (audio.paused) {
-      audio.play().catch(() => {});
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => showToast('Toque novamente no ▶ para iniciar o áudio.'));
+      }
     } else {
       audio.pause();
     }
   });
 
   els.volumeSlider.addEventListener('input', (e) => {
-    audio.volume = Number(e.target.value);
+    try {
+      audio.volume = Number(e.target.value);
+    } catch {
+      // volume controlado pelos botoes fisicos no iOS
+    }
   });
 
-  els.progressTrack.addEventListener('click', (e) => {
-    if (!audio.duration) return;
+  function seekFromClientX(clientX) {
+    if (!audio.duration || isSilentUnlockSrc()) return;
     const rect = els.progressTrack.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     audio.currentTime = ratio * audio.duration;
-  });
+  }
+
+  els.progressTrack.addEventListener('click', (e) => seekFromClientX(e.clientX));
+  els.progressTrack.addEventListener('touchend', (e) => {
+    const touch = e.changedTouches && e.changedTouches[0];
+    if (touch) seekFromClientX(touch.clientX);
+  }, { passive: true });
 
   // Controles do painel de letras
   els.playerLyricsBtn.addEventListener('click', () => {
