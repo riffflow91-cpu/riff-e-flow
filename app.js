@@ -558,6 +558,66 @@
     renderCatalog();
   }
 
+  function normalizeText(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function rankAndFilterLiveResults(rawItems, query) {
+    const qNorm = normalizeText(query);
+    const qTokens = qNorm.split(' ').filter(Boolean);
+    const seen = new Set();
+
+    const scored = [];
+    for (const item of rawItems) {
+      const mapped = mapItunesItem(item);
+      const artistNorm = normalizeText(mapped.artist);
+      const titleNorm = normalizeText(mapped.title);
+      const dedupeKey = `${artistNorm}::${titleNorm}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      let score = 0;
+      const exactArtist = artistNorm === qNorm;
+      const artistHasQuery = qNorm.length > 0 && (
+        artistNorm.startsWith(qNorm + ' ') ||
+        artistNorm.includes(' ' + qNorm) ||
+        artistNorm.includes(qNorm)
+      );
+      const titleHasQuery = qNorm.length > 0 && titleNorm.includes(qNorm);
+
+      if (exactArtist) score += 120;
+      else if (artistHasQuery) score += 75;
+      else if (qTokens.length > 1 && qTokens.every((tok) => artistNorm.includes(tok))) score += 65;
+
+      if (titleHasQuery) score += 25;
+      if (mapped.genre === 'rock' || mapped.genre === 'rap') score += 35;
+      else if (!exactArtist && !artistHasQuery) score -= 25;
+
+      if (mapped.previewUrl) score += 15;
+
+      scored.push({ track: mapped, score, exactArtist, artistHasQuery });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+
+    // Se existem varios resultados fortes do artista exato, prioriza eles
+    const strongArtistMatches = scored.filter((s) => s.exactArtist || s.artistHasQuery);
+    const preferred = strongArtistMatches.length >= 4
+      ? [
+          ...strongArtistMatches,
+          ...scored.filter((s) => !s.exactArtist && !s.artistHasQuery && (s.track.genre === 'rock' || s.track.genre === 'rap'))
+        ]
+      : scored;
+
+    return preferred.slice(0, 12).map((s) => s.track);
+  }
+
   // Busca ao vivo
   async function runLiveSearch(query) {
     const clean = query.trim();
@@ -575,8 +635,8 @@
     els.liveSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
-      const raw = await itunesSearch(clean, 12);
-      state.liveResults = raw.map(mapItunesItem);
+      const raw = await itunesSearch(clean, 25);
+      state.liveResults = rankAndFilterLiveResults(raw, clean);
       renderLiveResults();
     } catch (err) {
       state.liveResults = [];

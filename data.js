@@ -296,9 +296,9 @@ window.CURATED_TRACKS = [
 window.DISCOVERY_VIBES = ['Todas', 'Energético', 'Pesado', 'Noturno', 'Clássico', 'Introspectivo'];
 
 window.QUICK_SEARCHES = [
-  { label: 'Nirvana', query: 'Nirvana rock' },
+  { label: 'Nirvana', query: 'Nirvana' },
   { label: 'Linkin Park', query: 'Linkin Park' },
-  { label: 'BK\'', query: 'BK rap' },
+  { label: "BK'", query: "BK'" },
   { label: '2Pac', query: '2Pac' },
   { label: 'System of a Down', query: 'System of a Down' },
   { label: 'Eminem', query: 'Eminem' },
