@@ -122,6 +122,42 @@
     </section>
   </main>
 
+  <!-- Painel de Letra -->
+  <aside class="lyrics-drawer" id="lyricsDrawer" aria-label="Letra da música" aria-hidden="true">
+    <div class="lyrics-header">
+      <div class="lyrics-track-meta">
+        <span class="lyrics-eyebrow">Letra da música</span>
+        <h3 class="lyrics-title" id="lyricsTitle">Nenhuma faixa tocando</h3>
+        <p class="lyrics-artist" id="lyricsArtist">Dê play em qualquer música para ver a letra</p>
+      </div>
+      <div class="lyrics-tools">
+        <button type="button" class="icon-btn" id="lyricsFontDown" title="Diminuir fonte" aria-label="Diminuir fonte">A-</button>
+        <button type="button" class="icon-btn" id="lyricsFontUp" title="Aumentar fonte" aria-label="Aumentar fonte">A+</button>
+        <button type="button" class="icon-btn" id="lyricsCloseBtn" title="Fechar letra" aria-label="Fechar letra">✕</button>
+      </div>
+    </div>
+
+    <div class="lyrics-subbar">
+      <label class="lyrics-auto-toggle">
+        <input type="checkbox" id="lyricsAutoToggle" checked />
+        <span>Abrir ao tocar</span>
+      </label>
+      <span class="lyrics-source" id="lyricsSource"></span>
+    </div>
+
+    <div class="lyrics-content" id="lyricsContent">
+      <p class="lyrics-placeholder">Escolha uma música no catálogo ou na busca ao vivo para acompanhar a letra aqui.</p>
+    </div>
+
+    <div class="lyrics-footer">
+      <button type="button" class="icon-btn" id="lyricsCopyBtn" disabled>Copiar letra</button>
+      <div class="lyrics-ext-links">
+        <a href="https://www.letras.mus.br" target="_blank" rel="noopener noreferrer" class="icon-btn" id="lyricsLetrasLink">Letras.mus.br ↗</a>
+        <a href="https://genius.com" target="_blank" rel="noopener noreferrer" class="icon-btn" id="lyricsGeniusLink">Genius ↗</a>
+      </div>
+    </div>
+  </aside>
+
   <!-- Player Fixo -->
   <footer class="player-bar" aria-label="Player de prévia">
     <div class="player-inner">
@@ -159,6 +195,9 @@
           <span></span><span></span><span></span>
         </div>
         <input type="range" min="0" max="1" step="0.05" value="0.8" class="volume-slider" id="volumeSlider" aria-label="Volume" />
+        <button type="button" class="icon-btn" id="playerLyricsBtn" disabled aria-expanded="false">
+          Letra
+        </button>
         <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer" class="icon-btn" id="playerYtLink" style="pointer-events: none; opacity: 0.45;">
           YouTube ↗
         </a>
