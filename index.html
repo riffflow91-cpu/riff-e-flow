@@ -197,11 +197,25 @@
       </div>
 
       <div class="player-center">
-        <button type="button" class="player-play-btn" id="playerPlayBtn" disabled aria-label="Tocar ou pausar">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="6 4 20 12 6 20 6 4"></polygon>
-          </svg>
-        </button>
+        <div class="player-transport">
+          <button type="button" class="player-skip-btn" id="playerPrevBtn" disabled aria-label="Música anterior" title="Anterior">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="4" y="5" width="2.8" height="14" rx="1"></rect>
+              <polygon points="20 5 9 12 20 19 20 5"></polygon>
+            </svg>
+          </button>
+          <button type="button" class="player-play-btn" id="playerPlayBtn" disabled aria-label="Tocar ou pausar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+          </button>
+          <button type="button" class="player-skip-btn" id="playerNextBtn" disabled aria-label="Próxima música" title="Próxima">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="4 5 15 12 4 19 4 5"></polygon>
+              <rect x="17.2" y="5" width="2.8" height="14" rx="1"></rect>
+            </svg>
+          </button>
+        </div>
         <div class="progress-wrap">
           <span class="time-label" id="timeCurrent">0:00</span>
           <div class="progress-track" id="progressTrack" role="slider" aria-label="Progresso da música" tabindex="0">

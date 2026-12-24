@@ -100,7 +100,9 @@
     playerTitle: document.getElementById('playerTitle'),
     playerModeBadge: document.getElementById('playerModeBadge'),
     playerArtist: document.getElementById('playerArtist'),
+    playerPrevBtn: document.getElementById('playerPrevBtn'),
     playerPlayBtn: document.getElementById('playerPlayBtn'),
+    playerNextBtn: document.getElementById('playerNextBtn'),
     progressTrack: document.getElementById('progressTrack'),
     progressFill: document.getElementById('progressFill'),
     timeCurrent: document.getElementById('timeCurrent'),
@@ -460,12 +462,8 @@
             updatePlayerUI();
             renderAll();
           } else if (ev.data === YTState.ENDED) {
-            state.isPlaying = false;
             stopYtTicker();
-            els.progressFill.style.width = '0%';
-            els.timeCurrent.textContent = '0:00';
-            updatePlayerUI();
-            renderAll();
+            playAdjacentTrack(1, true);
           }
         },
         onError: () => {
@@ -594,6 +592,42 @@
       updatePlayerUI();
       renderAll();
     }
+  }
+
+  function getPlaybackQueue() {
+    const curId = state.currentTrack ? state.currentTrack.id : null;
+    if (curId && state.liveResults.some((t) => t.id === curId)) {
+      return state.liveResults;
+    }
+    const filtered = getFilteredTracks();
+    if (filtered.length > 1) return filtered;
+    return state.tracks;
+  }
+
+  function playAdjacentTrack(step = 1, isAutoAdvance = false) {
+    const queue = getPlaybackQueue();
+    if (!queue.length) return;
+
+    const curId = state.currentTrack ? state.currentTrack.id : null;
+    const curIdx = curId ? queue.findIndex((t) => t.id === curId) : -1;
+    const nextIdx = curIdx === -1
+      ? 0
+      : (curIdx + step + queue.length) % queue.length;
+
+    const nextTrack = queue[nextIdx];
+    if (!nextTrack || (queue.length === 1 && nextTrack.id === curId)) {
+      state.isPlaying = false;
+      els.progressFill.style.width = '0%';
+      els.timeCurrent.textContent = '0:00';
+      updatePlayerUI();
+      renderAll();
+      return;
+    }
+
+    if (isAutoAdvance) {
+      showToast(`Próxima: ${nextTrack.artist} — ${nextTrack.title}`);
+    }
+    playOrToggleTrack(nextTrack.id);
   }
 
   function toggleCurrentPlayback() {
@@ -951,11 +985,7 @@
 
   audio.addEventListener('ended', () => {
     if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
-    state.isPlaying = false;
-    els.progressFill.style.width = '0%';
-    els.timeCurrent.textContent = '0:00';
-    updatePlayerUI();
-    renderAll();
+    playAdjacentTrack(1, true);
   });
 
   audio.addEventListener('error', () => {
@@ -983,6 +1013,8 @@
     els.playerTitle.textContent = t.title;
     els.playerArtist.textContent = `${t.artist}${t.subgenre ? ' • ' + t.subgenre : ''}`;
     els.playerPlayBtn.disabled = false;
+    if (els.playerPrevBtn) els.playerPrevBtn.disabled = false;
+    if (els.playerNextBtn) els.playerNextBtn.disabled = false;
 
     if (els.playerModeBadge) {
       els.playerModeBadge.hidden = false;
@@ -1418,8 +1450,16 @@
   });
 
   // Controles do player
+  els.playerPrevBtn.addEventListener('click', () => {
+    playAdjacentTrack(-1, false);
+  });
+
   els.playerPlayBtn.addEventListener('click', () => {
     toggleCurrentPlayback();
+  });
+
+  els.playerNextBtn.addEventListener('click', () => {
+    playAdjacentTrack(1, false);
   });
 
   els.ytToggleSizeBtn.addEventListener('click', () => {

@@ -865,6 +865,35 @@ button {
   gap: 14px;
 }
 
+.player-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.player-skip-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background 0.14s, transform 0.14s;
+}
+
+.player-skip-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  transform: scale(1.06);
+}
+
+.player-skip-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
 .player-play-btn {
   width: 42px;
   height: 42px;
@@ -1346,6 +1375,13 @@ button {
   .player-play-btn {
     width: 34px;
     height: 34px;
+  }
+  .player-skip-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .player-transport {
+    gap: 6px;
   }
 }
 
