@@ -14,9 +14,11 @@
     isPlaying: false,
     loadingId: null,
     lyricsOpen: false,
-    lyricsAutoOpen: true,
-    lyricsFontSize: 0.94,
-    currentLyricsText: ''
+    lyricsFontSize: 0.96,
+    currentLyricsText: '',
+    syncedLines: [],
+    lyricsSyncOffset: 0,
+    activeLyricIndex: -1
   };
 
   const lyricsCache = new Map();
@@ -66,7 +68,11 @@
     lyricsArtist: document.getElementById('lyricsArtist'),
     lyricsSource: document.getElementById('lyricsSource'),
     lyricsContent: document.getElementById('lyricsContent'),
-    lyricsAutoToggle: document.getElementById('lyricsAutoToggle'),
+    lyricsSyncControls: document.getElementById('lyricsSyncControls'),
+    lyricsSyncHint: document.getElementById('lyricsSyncHint'),
+    syncMinusBtn: document.getElementById('syncMinusBtn'),
+    syncResetBtn: document.getElementById('syncResetBtn'),
+    syncPlusBtn: document.getElementById('syncPlusBtn'),
     lyricsCloseBtn: document.getElementById('lyricsCloseBtn'),
     lyricsFontDown: document.getElementById('lyricsFontDown'),
     lyricsFontUp: document.getElementById('lyricsFontUp'),
@@ -289,9 +295,12 @@
     }
 
     state.currentTrack = track;
+    state.lyricsSyncOffset = 0;
+    state.activeLyricIndex = -1;
     audio.src = track.previewUrl;
     updatePlayerUI();
-    loadLyricsForTrack(track, state.lyricsAutoOpen);
+    // Carrega a letra em segundo plano sem abrir automaticamente (so abre se o usuario clicar em "Letra")
+    loadLyricsForTrack(track);
 
     try {
       await audio.play();
@@ -305,7 +314,7 @@
     renderAll();
   }
 
-  // ===== Sistema de Letras =====
+  // ===== Sistema de Letras (com destaque sincronizado) =====
   function cleanTitleForLyrics(title) {
     return String(title || '')
       .replace(/\s*[\(\[](?:[^)\]]*(?:remaster|live|acoustic|explicit|version|edit|mix|feat|ft\.|bonus|deluxe|radio|mono|stereo)[^)\]]*)[\)\]]/gi, '')
@@ -320,6 +329,24 @@
       .trim();
   }
 
+  function parseLrc(synced) {
+    if (!synced) return [];
+    const lines = [];
+    const regex = /^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/;
+    for (const raw of String(synced).split(/\r?\n/)) {
+      const m = raw.trim().match(regex);
+      if (!m) continue;
+      const mins = Number(m[1]);
+      const secs = Number(m[2]);
+      const fracStr = m[3] || '0';
+      const frac = Number(fracStr) / Math.pow(10, fracStr.length);
+      const text = (m[4] || '').trim();
+      if (!text) continue;
+      lines.push({ time: mins * 60 + secs + frac, text });
+    }
+    return lines.sort((a, b) => a.time - b.time);
+  }
+
   function stripLrcTimestamps(synced) {
     return String(synced || '')
       .replace(/^\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*/gm, '')
@@ -332,6 +359,9 @@
     els.lyricsDrawer.setAttribute('aria-hidden', state.lyricsOpen ? 'false' : 'true');
     els.playerLyricsBtn.classList.toggle('active-pill', state.lyricsOpen);
     els.playerLyricsBtn.setAttribute('aria-expanded', state.lyricsOpen ? 'true' : 'false');
+    if (state.lyricsOpen) {
+      updateActiveLyricLine(true);
+    }
   }
 
   function updateLyricsExternalLinks(track) {
@@ -354,31 +384,42 @@
     }
   }
 
+  function buildLyricsResult(item, source) {
+    const syncedLines = parseLrc(item.syncedLyrics);
+    const plain = (item.plainLyrics || stripLrcTimestamps(item.syncedLyrics) || '').trim();
+    if (!plain && !syncedLines.length) return null;
+    return {
+      text: plain || syncedLines.map((l) => l.text).join('\n'),
+      syncedLines,
+      source
+    };
+  }
+
   async function fetchLyricsFromApis(track) {
     const rawArtist = String(track.artist || '').trim();
     const rawTitle = String(track.title || '').trim();
     const cleanArtist = cleanArtistForLyrics(rawArtist) || rawArtist;
     const cleanTitle = cleanTitleForLyrics(rawTitle) || rawTitle;
 
-    // 1. LRCLIB exact get (tenta titulo limpo primeiro)
+    // 1. LRCLIB exact get (prioriza resultado com syncedLyrics)
     const getParams = new URLSearchParams({
       artist_name: cleanArtist,
       track_name: cleanTitle
     });
     const exact = await fetchJsonWithTimeout(`https://lrclib.net/api/get?${getParams.toString()}`);
-    if (exact && (exact.plainLyrics || exact.syncedLyrics)) {
-      const text = (exact.plainLyrics || stripLrcTimestamps(exact.syncedLyrics)).trim();
-      if (text) return { text, source: 'LRCLIB' };
+    const exactResult = exact ? buildLyricsResult(exact, 'LRCLIB') : null;
+    if (exactResult && exactResult.syncedLines.length) {
+      return exactResult;
     }
 
-    // 2. LRCLIB search (flexivel para subtitulos, acentos e versoes)
+    // 2. LRCLIB search (prioriza quem tem letra sincronizada)
     const searchParams = new URLSearchParams({ q: `${cleanArtist} ${cleanTitle}` });
     const list = await fetchJsonWithTimeout(`https://lrclib.net/api/search?${searchParams.toString()}`);
     if (Array.isArray(list) && list.length) {
       const artistNorm = normalizeText(cleanArtist);
       const titleNorm = normalizeText(cleanTitle);
       const best = list
-        .filter((item) => item && (item.plainLyrics || item.syncedLyrics))
+        .filter((item) => item && (item.syncedLyrics || item.plainLyrics))
         .sort((a, b) => {
           const score = (it) => {
             let s = 0;
@@ -388,29 +429,32 @@
             else if (aN.includes(artistNorm) || artistNorm.includes(aN)) s += 30;
             if (tN === titleNorm) s += 60;
             else if (tN.includes(titleNorm) || titleNorm.includes(tN)) s += 30;
-            if (it.plainLyrics) s += 10;
+            if (it.syncedLyrics) s += 35;
+            else if (it.plainLyrics) s += 10;
             return s;
           };
           return score(b) - score(a);
         })[0];
 
       if (best) {
-        const text = (best.plainLyrics || stripLrcTimestamps(best.syncedLyrics)).trim();
-        if (text) return { text, source: 'LRCLIB' };
+        const res = buildLyricsResult(best, 'LRCLIB');
+        if (res && (res.syncedLines.length || !exactResult)) return res;
       }
     }
+
+    if (exactResult) return exactResult;
 
     // 3. Fallback: lyrics.ovh
     const ovhUrl = `https://api.lyrics.ovh/v1/${encodeURIComponent(cleanArtist)}/${encodeURIComponent(cleanTitle)}`;
     const ovh = await fetchJsonWithTimeout(ovhUrl, 6000);
     if (ovh && ovh.lyrics && String(ovh.lyrics).trim()) {
-      return { text: String(ovh.lyrics).trim(), source: 'Lyrics.ovh' };
+      return { text: String(ovh.lyrics).trim(), syncedLines: [], source: 'Lyrics.ovh' };
     }
 
     return null;
   }
 
-  async function loadLyricsForTrack(track, autoOpen = false) {
+  async function loadLyricsForTrack(track) {
     if (!track) return;
     const reqId = ++lyricsReqSeq;
 
@@ -419,42 +463,95 @@
     updateLyricsExternalLinks(track);
     els.playerLyricsBtn.disabled = false;
 
-    if (autoOpen) setLyricsOpen(true);
-
     const cacheKey = `${normalizeText(track.artist)}::${normalizeText(track.title)}`;
     if (lyricsCache.has(cacheKey)) {
-      const cached = lyricsCache.get(cacheKey);
-      renderLyricsResult(cached, track);
+      renderLyricsResult(lyricsCache.get(cacheKey), track);
       return;
     }
 
     state.currentLyricsText = '';
+    state.syncedLines = [];
+    state.activeLyricIndex = -1;
     els.lyricsCopyBtn.disabled = true;
+    els.lyricsSyncControls.hidden = true;
+    els.lyricsSyncHint.hidden = true;
     els.lyricsSource.textContent = 'Buscando letra...';
     els.lyricsContent.innerHTML = '<p class="lyrics-status">Buscando a letra de <strong>' + escapeHtml(track.title) + '</strong>...</p>';
 
     const result = await fetchLyricsFromApis(track);
-    if (reqId !== lyricsReqSeq) return; // usuario ja trocou de musica
+    if (reqId !== lyricsReqSeq) return;
 
     lyricsCache.set(cacheKey, result);
     renderLyricsResult(result, track);
   }
 
   function renderLyricsResult(result, track) {
+    state.activeLyricIndex = -1;
+
     if (result && result.text) {
       state.currentLyricsText = result.text;
+      state.syncedLines = Array.isArray(result.syncedLines) ? result.syncedLines : [];
       els.lyricsCopyBtn.disabled = false;
       els.lyricsSource.textContent = `Fonte: ${result.source}`;
-      els.lyricsContent.textContent = result.text;
-      els.lyricsContent.scrollTop = 0;
+
+      if (state.syncedLines.length) {
+        els.lyricsSyncControls.hidden = false;
+        els.lyricsSyncHint.hidden = false;
+        const genreClass = track && track.genre === 'rap' ? 'rap' : 'rock';
+        els.lyricsContent.innerHTML =
+          '<div class="lyrics-lines">' +
+          state.syncedLines
+            .map(
+              (line, idx) =>
+                `<button type="button" class="lyric-line ${genreClass}" data-lyric-idx="${idx}">${escapeHtml(line.text)}</button>`
+            )
+            .join('') +
+          '</div>';
+        updateActiveLyricLine(true);
+      } else {
+        els.lyricsSyncControls.hidden = true;
+        els.lyricsSyncHint.hidden = true;
+        els.lyricsContent.innerHTML = `<div class="lyric-line-plain">${escapeHtml(result.text)}</div>`;
+        els.lyricsContent.scrollTop = 0;
+      }
     } else {
       state.currentLyricsText = '';
+      state.syncedLines = [];
       els.lyricsCopyBtn.disabled = true;
+      els.lyricsSyncControls.hidden = true;
+      els.lyricsSyncHint.hidden = true;
       els.lyricsSource.textContent = 'Não encontrada';
       els.lyricsContent.innerHTML =
         '<p class="lyrics-status">Não encontramos a letra automaticamente para <strong>' +
         escapeHtml(track.title) +
         '</strong>.<br/><br/>Use os botões <strong>Letras.mus.br ↗</strong> ou <strong>Genius ↗</strong> abaixo para abrir direto.</p>';
+    }
+  }
+
+  function updateActiveLyricLine(forceScroll = false) {
+    if (!state.syncedLines.length) return;
+    const effectiveTime = (audio.currentTime || 0) + state.lyricsSyncOffset;
+
+    let activeIdx = 0;
+    for (let i = 0; i < state.syncedLines.length; i++) {
+      if (state.syncedLines[i].time <= effectiveTime + 0.15) {
+        activeIdx = i;
+      } else {
+        break;
+      }
+    }
+
+    if (activeIdx === state.activeLyricIndex && !forceScroll) return;
+    state.activeLyricIndex = activeIdx;
+
+    const nodes = els.lyricsContent.querySelectorAll('.lyric-line');
+    nodes.forEach((node, idx) => {
+      node.classList.toggle('active', idx === activeIdx);
+      node.classList.toggle('past', idx < activeIdx);
+    });
+
+    if (state.lyricsOpen && nodes[activeIdx]) {
+      nodes[activeIdx].scrollIntoView({ behavior: forceScroll ? 'auto' : 'smooth', block: 'center' });
     }
   }
 
@@ -484,6 +581,7 @@
     els.progressFill.style.width = `${pct}%`;
     els.timeCurrent.textContent = formatTime(audio.currentTime);
     els.timeDuration.textContent = formatTime(dur);
+    updateActiveLyricLine(false);
   });
 
   function updatePlayerUI() {
@@ -939,8 +1037,31 @@
 
   els.lyricsCloseBtn.addEventListener('click', () => setLyricsOpen(false));
 
-  els.lyricsAutoToggle.addEventListener('change', (e) => {
-    state.lyricsAutoOpen = e.target.checked;
+  // Clique em qualquer verso sincronizado alinha imediatamente o destaque com a previa
+  els.lyricsContent.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-lyric-idx]');
+    if (!btn || !state.syncedLines.length) return;
+    const idx = Number(btn.dataset.lyricIdx);
+    const line = state.syncedLines[idx];
+    if (!line) return;
+    state.lyricsSyncOffset = line.time - (audio.currentTime || 0);
+    updateActiveLyricLine(true);
+    showToast('Letra alinhada neste verso!');
+  });
+
+  els.syncMinusBtn.addEventListener('click', () => {
+    state.lyricsSyncOffset -= 5;
+    updateActiveLyricLine(true);
+  });
+
+  els.syncResetBtn.addEventListener('click', () => {
+    state.lyricsSyncOffset = 0;
+    updateActiveLyricLine(true);
+  });
+
+  els.syncPlusBtn.addEventListener('click', () => {
+    state.lyricsSyncOffset += 5;
+    updateActiveLyricLine(true);
   });
 
   els.lyricsFontUp.addEventListener('click', () => {
