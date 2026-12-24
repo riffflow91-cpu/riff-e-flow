@@ -852,6 +852,8 @@ button {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: 320px;
   transition: transform 0.2s, border-color 0.2s, background 0.2s;
 }
 

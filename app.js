@@ -1,15 +1,57 @@
 (() => {
   const STORAGE_KEY = 'riff_flow_saved_v1';
 
+  const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+  const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+  const MAX_SAVED_ITEMS = 200;
+
+  function safeYoutubeId(id) {
+    const s = String(id || '').trim();
+    return YT_ID_RE.test(s) ? s : '';
+  }
+
+  function safeHttpUrl(url) {
+    if (!url) return '';
+    try {
+      const u = new URL(String(url).replace(/^http:\/\//i, 'https://'));
+      return u.protocol === 'https:' ? u.href : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function safeCssColor(color, fallback) {
+    const s = String(color || '').trim();
+    return HEX_COLOR_RE.test(s) ? s : fallback;
+  }
+
+  function safePalette(palette) {
+    if (Array.isArray(palette) && palette.length >= 2) {
+      return [safeCssColor(palette[0], '#20182e'), safeCssColor(palette[1], '#ff4438')];
+    }
+    return ['#20182e', '#ff4438'];
+  }
+
   const curatedAliases = window.CURATED_SUBGENRE_ALIASES || {};
-  const baseCurated = (window.CURATED_TRACKS || []).map((t) => ({
-    ...t,
-    subgenre: curatedAliases[t.id] || t.subgenre
-  }));
-  const extraSurprise = (window.SURPRISE_TRACKS || []).map((t) => ({
-    ...t,
-    artwork: t.artwork || (t.youtubeId ? `https://i.ytimg.com/vi/${t.youtubeId}/hqdefault.jpg` : '')
-  }));
+  const baseCurated = (window.CURATED_TRACKS || []).map((t) => {
+    const ytId = safeYoutubeId(t.youtubeId);
+    return {
+      ...t,
+      youtubeId: ytId,
+      subgenre: curatedAliases[t.id] || t.subgenre,
+      artwork: safeHttpUrl(t.artwork) || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : ''),
+      palette: safePalette(t.palette)
+    };
+  });
+  const extraSurprise = (window.SURPRISE_TRACKS || []).map((t) => {
+    const ytId = safeYoutubeId(t.youtubeId);
+    return {
+      ...t,
+      youtubeId: ytId,
+      artwork: safeHttpUrl(t.artwork) || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : ''),
+      palette: safePalette(t.palette)
+    };
+  });
   const allDiscoveryTracks = [...baseCurated, ...extraSurprise];
   const subgenreGroups = window.SUBGENRE_GROUPS || [];
   const totalSubgenres = subgenreGroups.reduce((acc, g) => acc + g.items.length, 0);
@@ -206,10 +248,39 @@
     toastTimer = setTimeout(() => els.toast.classList.remove('show'), 3200);
   }
 
+  function sanitizeSavedTrack(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.id || !raw.title) return null;
+    const ytId = safeYoutubeId(raw.youtubeId);
+    const genre = ['rock', 'rap', 'fusion', 'live'].includes(raw.genre) ? raw.genre : 'live';
+    return {
+      id: String(raw.id).slice(0, 80),
+      title: String(raw.title).slice(0, 160),
+      artist: String(raw.artist || 'Artista').slice(0, 120),
+      album: String(raw.album || '').slice(0, 120),
+      year: raw.year ? String(raw.year).slice(0, 10) : '',
+      genre,
+      subgenre: String(raw.subgenre || 'Descoberta').slice(0, 80),
+      vibe: String(raw.vibe || '').slice(0, 40),
+      whyListen: String(raw.whyListen || '').slice(0, 320),
+      youtubeId: ytId,
+      artwork: safeHttpUrl(raw.artwork) || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : ''),
+      previewUrl: safeHttpUrl(raw.previewUrl),
+      palette: safePalette(raw.palette)
+    };
+  }
+
   function loadSaved() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : {};
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return {};
+      const clean = {};
+      for (const [k, v] of Object.entries(parsed).slice(0, MAX_SAVED_ITEMS)) {
+        const item = sanitizeSavedTrack(v);
+        if (item) clean[k] = item;
+      }
+      return clean;
     } catch {
       return {};
     }
@@ -336,48 +407,60 @@
   // Atualiza apenas a capa no DOM sem destruir os botoes (evita perder toques no iOS)
   function patchCardArtwork(track) {
     if (!track || !track.artwork) return;
-    document.querySelectorAll(`[data-card-id="${CSS.escape(track.id)}"] .card-art-wrap`).forEach((wrap) => {
+    const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(track.id) : String(track.id).replace(/"/g, '\\"');
+    document.querySelectorAll(`[data-card-id="${escapedId}"] .card-art-wrap`).forEach((wrap) => {
       const fallback = wrap.querySelector('.art-fallback');
       if (fallback) {
         const img = document.createElement('img');
         img.src = track.artwork;
         img.alt = track.title;
         img.loading = 'lazy';
+        img.decoding = 'async';
         fallback.replaceWith(img);
       }
     });
-    if (state.spotlightId === track.id) {
-      const spotArt = els.spotlightCard.querySelector('.spotlight-art .art-fallback');
-      if (spotArt) {
-        const img = document.createElement('img');
-        img.src = track.artwork;
-        img.alt = track.title;
-        spotArt.replaceWith(img);
-      }
-    }
   }
 
-  // Hidratacao em segundo plano de todas as faixas (priorizando as visiveis) para ter previewUrl pronto no 1o toque
+  // Hidrata apenas faixas que ainda nao possuem video no YouTube nem capa (zero trafego desnecessario no carregamento inicial)
   let hydrationRunning = false;
   async function hydrateVisibleCovers() {
     if (hydrationRunning) return;
+    const pending = getFilteredTracks().filter((t) => !t.youtubeId && (!t.previewUrl || !t.artwork));
+    if (!pending.length) return;
     hydrationRunning = true;
     try {
-      const visible = getFilteredTracks();
-      const rest = state.tracks.filter((t) => !visible.includes(t));
-      const ordered = [...visible, ...rest];
-      for (const track of ordered) {
-        if (!track.previewUrl || !track.artwork) {
-          await hydrateTrack(track);
-          patchCardArtwork(track);
-          await new Promise((r) => setTimeout(r, 180));
-        }
+      for (const track of pending) {
+        await hydrateTrack(track);
+        patchCardArtwork(track);
+        await new Promise((r) => setTimeout(r, 180));
       }
     } finally {
       hydrationRunning = false;
     }
   }
 
+  const PLAY_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>';
+  const PAUSE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>';
+
+  // Atualizacao cirurgica do estado visual de reproducao sem reconstruir todos os cards no DOM
+  function syncPlayingIndicators() {
+    const curId = state.currentTrack ? state.currentTrack.id : null;
+    document.querySelectorAll('.track-card[data-card-id]').forEach((card) => {
+      const id = card.dataset.cardId;
+      const isPlayingThis = Boolean(curId && id === curId && state.isPlaying);
+      const isLoading = state.loadingId === id;
+      card.classList.toggle('is-playing', isPlayingThis);
+      const btn = card.querySelector('.play-overlay');
+      if (btn) {
+        btn.innerHTML = isLoading
+          ? '<span style="font-size:0.78rem;font-weight:700;">...</span>'
+          : isPlayingThis
+            ? PAUSE_SVG
+            : PLAY_SVG;
+      }
+    });
+    renderSpotlight();
+  }
   function findTrackById(id) {
     return (
       state.surprisePool.find((t) => t.id === id) ||
@@ -503,12 +586,12 @@
             state.isPlaying = true;
             startYtTicker();
             updatePlayerUI();
-            renderAll();
+            syncPlayingIndicators();
           } else if (ev.data === YTState.PAUSED) {
             state.isPlaying = false;
             stopYtTicker();
             updatePlayerUI();
-            renderAll();
+            syncPlayingIndicators();
           } else if (ev.data === YTState.ENDED) {
             stopYtTicker();
             playAdjacentTrack(1, true);
@@ -524,10 +607,17 @@
             showToast('Vídeo indisponível para incorporação — tocando prévia de 30s.');
             startTrackAudioSync(failedTrack);
           } else {
-            state.isPlaying = false;
-            updatePlayerUI();
-            renderAll();
-            showToast('Vídeo bloqueado para incorporação — use o botão YouTube ↗.');
+            hydrateTrack(failedTrack).then(() => {
+              if (failedTrack.previewUrl) {
+                showToast('Vídeo indisponível para incorporação — tocando prévia de 30s.');
+                startTrackAudioSync(failedTrack);
+              } else {
+                state.isPlaying = false;
+                updatePlayerUI();
+                syncPlayingIndicators();
+                showToast('Vídeo bloqueado para incorporação — use o botão YouTube ↗.');
+              }
+            });
           }
         }
       }
@@ -1026,14 +1116,14 @@
     audioUnlocked = true;
     state.isPlaying = true;
     updatePlayerUI();
-    renderAll();
+    syncPlayingIndicators();
   });
 
   audio.addEventListener('pause', () => {
     if (isSilentUnlockSrc() || state.playbackEngine !== 'audio') return;
     state.isPlaying = false;
     updatePlayerUI();
-    renderAll();
+    syncPlayingIndicators();
   });
 
   audio.addEventListener('ended', () => {
@@ -1076,10 +1166,11 @@
       els.playerModeBadge.classList.toggle('preview', !isFull);
     }
 
-    if (t.artwork) {
-      els.playerThumb.innerHTML = `<img src="${escapeHtml(t.artwork)}" alt="${escapeHtml(t.title)}" />`;
+    const safeArt = safeHttpUrl(t.artwork);
+    if (safeArt) {
+      els.playerThumb.innerHTML = `<img src="${escapeHtml(safeArt)}" alt="${escapeHtml(t.title)}" decoding="async" />`;
     } else {
-      const [c1, c2] = t.palette || ['#222', '#ff4438'];
+      const [c1, c2] = safePalette(t.palette);
       els.playerThumb.innerHTML = `<div style="width:100%;height:100%;background:linear-gradient(135deg,${c1},${c2});display:grid;place-items:center;font-weight:800;font-size:0.85rem;">${escapeHtml(initialsOf(t.artist))}</div>`;
     }
 
@@ -1103,7 +1194,11 @@
       delete state.savedMap[trackId];
       showToast(`"${track.title}" removida das salvas.`);
     } else {
-      state.savedMap[trackId] = { ...track };
+      if (Object.keys(state.savedMap).length >= MAX_SAVED_ITEMS) {
+        showToast(`Limite de ${MAX_SAVED_ITEMS} faixas salvas atingido.`);
+        return;
+      }
+      state.savedMap[trackId] = sanitizeSavedTrack(track) || { ...track };
       showToast(`"${track.title}" salva na sua lista de descobertas!`);
     }
     persistSaved();
@@ -1252,10 +1347,11 @@
     const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
     const isPlayingThis = isCurrent && state.isPlaying;
     const isLoading = state.loadingId === track.id;
-    const [c1, c2] = track.palette || ['#20182e', '#ff4438'];
+    const [c1, c2] = safePalette(track.palette);
+    const safeArt = safeHttpUrl(track.artwork);
 
-    const artHTML = track.artwork
-      ? `<img src="${escapeHtml(track.artwork)}" alt="${escapeHtml(track.title)}" loading="lazy" />`
+    const artHTML = safeArt
+      ? `<img src="${escapeHtml(safeArt)}" alt="${escapeHtml(track.title)}" loading="lazy" decoding="async" />`
       : `<div class="art-fallback" style="background: linear-gradient(135deg, ${c1}, ${c2});"><span class="art-initials">${escapeHtml(initialsOf(track.artist))}</span></div>`;
 
     const pillLabel = track.genre === 'rock'
