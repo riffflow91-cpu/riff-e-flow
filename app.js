@@ -1,0 +1,706 @@
+(() => {
+  const STORAGE_KEY = 'riff_flow_saved_v1';
+
+  const state = {
+    view: 'explore', // 'explore' | 'saved'
+    genre: 'all',    // 'all' | 'rock' | 'rap'
+    vibe: 'Todas',
+    tracks: window.CURATED_TRACKS.map((t) => ({ ...t })),
+    liveResults: [],
+    liveQuery: '',
+    savedMap: loadSaved(),
+    spotlightId: null,
+    currentTrack: null,
+    isPlaying: false,
+    loadingId: null
+  };
+
+  const audio = new Audio();
+  audio.volume = 0.8;
+
+  // DOM refs
+  const els = {
+    brandHome: document.getElementById('brandHome'),
+    searchForm: document.getElementById('searchForm'),
+    searchInput: document.getElementById('searchInput'),
+    navExplore: document.getElementById('navExplore'),
+    navSaved: document.getElementById('navSaved'),
+    savedCount: document.getElementById('savedCount'),
+    heroSection: document.getElementById('heroSection'),
+    heroSurpriseBtn: document.getElementById('heroSurpriseBtn'),
+    heroOnlyRock: document.getElementById('heroOnlyRock'),
+    heroOnlyRap: document.getElementById('heroOnlyRap'),
+    quickChips: document.getElementById('quickChips'),
+    spotlightCard: document.getElementById('spotlightCard'),
+    liveSection: document.getElementById('liveSection'),
+    liveHeading: document.getElementById('liveHeading'),
+    liveSubtitle: document.getElementById('liveSubtitle'),
+    liveGrid: document.getElementById('liveGrid'),
+    clearLiveBtn: document.getElementById('clearLiveBtn'),
+    controlsBar: document.getElementById('controlsBar'),
+    vibeFilters: document.getElementById('vibeFilters'),
+    catalogTitle: document.getElementById('catalogTitle'),
+    catalogSubtitle: document.getElementById('catalogSubtitle'),
+    trackGrid: document.getElementById('trackGrid'),
+    playerThumb: document.getElementById('playerThumb'),
+    playerTitle: document.getElementById('playerTitle'),
+    playerArtist: document.getElementById('playerArtist'),
+    playerPlayBtn: document.getElementById('playerPlayBtn'),
+    progressTrack: document.getElementById('progressTrack'),
+    progressFill: document.getElementById('progressFill'),
+    timeCurrent: document.getElementById('timeCurrent'),
+    timeDuration: document.getElementById('timeDuration'),
+    volumeSlider: document.getElementById('volumeSlider'),
+    eqBars: document.getElementById('eqBars'),
+    playerYtLink: document.getElementById('playerYtLink'),
+    toast: document.getElementById('toast')
+  };
+
+  // Utils
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function ytSearchUrl(track) {
+    return 'https://www.youtube.com/results?search_query=' +
+      encodeURIComponent(`${track.artist} ${track.title}`);
+  }
+
+  function formatTime(secs) {
+    if (!Number.isFinite(secs) || secs < 0) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  function initialsOf(artist) {
+    return String(artist || '?')
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] || '')
+      .join('')
+      .toUpperCase();
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 3200);
+  }
+
+  function loadSaved() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function persistSaved() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.savedMap));
+    } catch {
+      // ignora quota/modo privado
+    }
+    els.savedCount.textContent = Object.keys(state.savedMap).length;
+  }
+
+  // JSONP helper para API do iTunes (funciona tanto em file:// quanto em localhost)
+  let jsonpSeq = 0;
+  function itunesSearch(term, limit = 10) {
+    return new Promise((resolve, reject) => {
+      const cbName = `__riffFlowCb_${Date.now()}_${++jsonpSeq}`;
+      const script = document.createElement('script');
+      let finished = false;
+
+      const cleanup = () => {
+        finished = true;
+        clearTimeout(timer);
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try {
+          delete window[cbName];
+        } catch {
+          window[cbName] = undefined;
+        }
+      };
+
+      const timer = setTimeout(() => {
+        if (!finished) {
+          cleanup();
+          reject(new Error('Tempo limite na busca ao vivo'));
+        }
+      }, 8000);
+
+      window[cbName] = (data) => {
+        if (!finished) {
+          cleanup();
+          resolve(data && Array.isArray(data.results) ? data.results : []);
+        }
+      };
+
+      script.onerror = () => {
+        if (!finished) {
+          cleanup();
+          reject(new Error('Sem conexão com a busca ao vivo'));
+        }
+      };
+
+      const params = new URLSearchParams({
+        term,
+        media: 'music',
+        entity: 'song',
+        country: 'BR',
+        limit: String(limit),
+        callback: cbName
+      });
+
+      script.src = `https://itunes.apple.com/search?${params.toString()}`;
+      document.head.appendChild(script);
+    });
+  }
+
+  function upgradeArtwork(url) {
+    if (!url) return '';
+    return url.replace(/100x100bb/i, '600x600bb');
+  }
+
+  function mapItunesItem(item) {
+    const genreName = String(item.primaryGenreName || '').toLowerCase();
+    const isRap = /hip|rap|trap/.test(genreName);
+    const isRock = /rock|metal|punk|grunge|alternative|indie/.test(genreName);
+    const genre = isRap ? 'rap' : isRock ? 'rock' : 'live';
+    return {
+      id: `itunes-${item.trackId}`,
+      title: item.trackName || 'Sem título',
+      artist: item.artistName || 'Artista desconhecido',
+      album: item.collectionName || '',
+      year: item.releaseDate ? new Date(item.releaseDate).getFullYear() : '',
+      genre,
+      subgenre: item.primaryGenreName || 'Descoberta',
+      vibe: 'Ao vivo',
+      whyListen: item.collectionName ? `Álbum: ${item.collectionName}` : 'Resultado da busca ao vivo com prévia de 30s.',
+      artwork: upgradeArtwork(item.artworkUrl100),
+      previewUrl: item.previewUrl || '',
+      palette: genre === 'rap' ? ['#2e1065', '#a855f7'] : ['#3d0c02', '#ff4438']
+    };
+  }
+
+  const hydratePromises = new Map();
+  async function hydrateTrack(track) {
+    if (track.previewUrl && track.artwork) return track;
+    if (hydratePromises.has(track.id)) return hydratePromises.get(track.id);
+
+    const p = (async () => {
+      try {
+        const results = await itunesSearch(`${track.artist} ${track.title}`, 3);
+        const best = results.find((r) => r.previewUrl) || results[0];
+        if (best) {
+          if (best.artworkUrl100) track.artwork = upgradeArtwork(best.artworkUrl100);
+          if (best.previewUrl) track.previewUrl = best.previewUrl;
+        }
+      } catch {
+        // segue com fallback visual e link do YouTube
+      }
+      hydratePromises.delete(track.id);
+      return track;
+    })();
+
+    hydratePromises.set(track.id, p);
+    return p;
+  }
+
+  // Hidratação gentil em segundo plano das primeiras capas visíveis
+  async function hydrateVisibleCovers() {
+    const list = getFilteredTracks().slice(0, 8);
+    for (const track of list) {
+      if (!track.artwork) {
+        await hydrateTrack(track);
+        renderCatalog();
+        if (state.spotlightId === track.id) renderSpotlight();
+        await new Promise((r) => setTimeout(r, 220));
+      }
+    }
+  }
+
+  function findTrackById(id) {
+    return (
+      state.tracks.find((t) => t.id === id) ||
+      state.liveResults.find((t) => t.id === id) ||
+      state.savedMap[id] ||
+      null
+    );
+  }
+
+  // Audio playback
+  async function playOrToggleTrack(trackId) {
+    const track = findTrackById(trackId);
+    if (!track) return;
+
+    if (state.currentTrack && state.currentTrack.id === track.id && audio.src) {
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+      return;
+    }
+
+    state.loadingId = track.id;
+    renderAll();
+
+    if (!track.previewUrl) {
+      await hydrateTrack(track);
+    }
+
+    state.loadingId = null;
+
+    if (!track.previewUrl) {
+      renderAll();
+      showToast('Prévia de 30s indisponível para esta faixa — use o botão YouTube ↗');
+      return;
+    }
+
+    state.currentTrack = track;
+    audio.src = track.previewUrl;
+    updatePlayerUI();
+
+    try {
+      await audio.play();
+      state.isPlaying = true;
+    } catch {
+      state.isPlaying = false;
+      showToast('Clique novamente no play para iniciar o áudio.');
+    }
+
+    updatePlayerUI();
+    renderAll();
+  }
+
+  audio.addEventListener('play', () => {
+    state.isPlaying = true;
+    updatePlayerUI();
+    renderAll();
+  });
+
+  audio.addEventListener('pause', () => {
+    state.isPlaying = false;
+    updatePlayerUI();
+    renderAll();
+  });
+
+  audio.addEventListener('ended', () => {
+    state.isPlaying = false;
+    els.progressFill.style.width = '0%';
+    els.timeCurrent.textContent = '0:00';
+    updatePlayerUI();
+    renderAll();
+  });
+
+  audio.addEventListener('timeupdate', () => {
+    const dur = audio.duration || 30;
+    const pct = Math.min(100, (audio.currentTime / dur) * 100);
+    els.progressFill.style.width = `${pct}%`;
+    els.timeCurrent.textContent = formatTime(audio.currentTime);
+    els.timeDuration.textContent = formatTime(dur);
+  });
+
+  function updatePlayerUI() {
+    const t = state.currentTrack;
+    if (!t) return;
+
+    els.playerTitle.textContent = t.title;
+    els.playerArtist.textContent = `${t.artist}${t.subgenre ? ' • ' + t.subgenre : ''}`;
+    els.playerPlayBtn.disabled = false;
+
+    if (t.artwork) {
+      els.playerThumb.innerHTML = `<img src="${escapeHtml(t.artwork)}" alt="${escapeHtml(t.title)}" />`;
+    } else {
+      const [c1, c2] = t.palette || ['#222', '#ff4438'];
+      els.playerThumb.innerHTML = `<div style="width:100%;height:100%;background:linear-gradient(135deg,${c1},${c2});display:grid;place-items:center;font-weight:800;font-size:0.85rem;">${escapeHtml(initialsOf(t.artist))}</div>`;
+    }
+
+    els.playerPlayBtn.innerHTML = state.isPlaying
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+
+    els.eqBars.style.visibility = state.isPlaying ? 'visible' : 'hidden';
+    els.playerYtLink.href = ytSearchUrl(t);
+    els.playerYtLink.style.pointerEvents = 'auto';
+    els.playerYtLink.style.opacity = '1';
+  }
+
+  // Salvar / Favoritar
+  function toggleSave(trackId) {
+    const track = findTrackById(trackId);
+    if (!track) return;
+
+    if (state.savedMap[trackId]) {
+      delete state.savedMap[trackId];
+      showToast(`"${track.title}" removida das salvas.`);
+    } else {
+      state.savedMap[trackId] = { ...track };
+      showToast(`"${track.title}" salva na sua lista de descobertas!`);
+    }
+    persistSaved();
+    renderAll();
+  }
+
+  // Spotlight / Roleta
+  function pickSpotlight(autoPlay = false) {
+    const pool = state.tracks.filter((t) => state.genre === 'all' || t.genre === state.genre);
+    if (!pool.length) return;
+    let candidates = pool.filter((t) => t.id !== state.spotlightId);
+    if (!candidates.length) candidates = pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    state.spotlightId = chosen.id;
+    renderSpotlight();
+
+    hydrateTrack(chosen).then(() => {
+      if (state.spotlightId === chosen.id) renderSpotlight();
+      if (autoPlay) playOrToggleTrack(chosen.id);
+    });
+  }
+
+  function renderSpotlight() {
+    const track = state.tracks.find((t) => t.id === state.spotlightId) || state.tracks[0];
+    if (!track) return;
+
+    const isSaved = Boolean(state.savedMap[track.id]);
+    const isPlayingThis = state.isPlaying && state.currentTrack && state.currentTrack.id === track.id;
+    const isLoading = state.loadingId === track.id;
+    const [c1, c2] = track.palette || ['#221830', '#ff4438'];
+
+    const artMarkup = track.artwork
+      ? `<img src="${escapeHtml(track.artwork)}" alt="${escapeHtml(track.title)}" />`
+      : `<div class="art-fallback" style="background: linear-gradient(135deg, ${c1}, ${c2});"><span class="art-initials">${escapeHtml(initialsOf(track.artist))}</span></div>`;
+
+    els.spotlightCard.innerHTML = `
+      <div class="spotlight-header">
+        <span class="spotlight-tag">★ Descoberta Sorteada • ${track.genre === 'rock' ? 'Rock' : 'Rap'}</span>
+        <button type="button" class="icon-btn" id="rerollSpotlightBtn">↻ Outra</button>
+      </div>
+      <div class="spotlight-body">
+        <div class="spotlight-art">${artMarkup}</div>
+        <div class="spotlight-meta">
+          <h2>${escapeHtml(track.title)}</h2>
+          <div class="spotlight-artist">${escapeHtml(track.artist)} • ${escapeHtml(track.year)}</div>
+          <div class="card-tags" style="margin-top: 8px;">
+            <span class="meta-tag">${escapeHtml(track.subgenre)}</span>
+            <span class="meta-tag">${escapeHtml(track.vibe)}</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-why ${track.genre}">${escapeHtml(track.whyListen)}</p>
+      <div class="spotlight-actions">
+        <button type="button" class="btn-primary" style="padding: 10px 16px; font-size: 0.86rem;" data-play="${escapeHtml(track.id)}">
+          ${isLoading ? 'Carregando...' : isPlayingThis ? '❚❚ Pausar prévia' : '▶ Ouvir prévia (30s)'}
+        </button>
+        <button type="button" class="btn-secondary ${isSaved ? 'saved' : ''}" style="padding: 10px 14px; font-size: 0.84rem;" data-save="${escapeHtml(track.id)}">
+          ${isSaved ? '★ Salva' : '☆ Salvar'}
+        </button>
+        <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="padding: 10px 14px; font-size: 0.84rem;">
+          YouTube ↗
+        </a>
+      </div>
+    `;
+
+    const rerollBtn = document.getElementById('rerollSpotlightBtn');
+    if (rerollBtn) rerollBtn.addEventListener('click', () => pickSpotlight(false));
+  }
+
+  // Filtragem
+  function getFilteredTracks() {
+    if (state.view === 'saved') {
+      return Object.values(state.savedMap);
+    }
+    return state.tracks.filter((t) => {
+      const okGenre = state.genre === 'all' || t.genre === state.genre;
+      const okVibe = state.vibe === 'Todas' || t.vibe === state.vibe;
+      return okGenre && okVibe;
+    });
+  }
+
+  function trackCardHTML(track) {
+    const isSaved = Boolean(state.savedMap[track.id]);
+    const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
+    const isPlayingThis = isCurrent && state.isPlaying;
+    const isLoading = state.loadingId === track.id;
+    const [c1, c2] = track.palette || ['#20182e', '#ff4438'];
+
+    const artHTML = track.artwork
+      ? `<img src="${escapeHtml(track.artwork)}" alt="${escapeHtml(track.title)}" loading="lazy" />`
+      : `<div class="art-fallback" style="background: linear-gradient(135deg, ${c1}, ${c2});"><span class="art-initials">${escapeHtml(initialsOf(track.artist))}</span></div>`;
+
+    const pillLabel = track.genre === 'rock' ? 'Rock' : track.genre === 'rap' ? 'Rap' : track.subgenre;
+    const playIcon = isLoading
+      ? '<span style="font-size:0.78rem;font-weight:700;">...</span>'
+      : isPlayingThis
+        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>'
+        : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>';
+
+    return `
+      <article class="track-card ${track.genre} ${isPlayingThis ? 'is-playing' : ''}">
+        <div class="card-art-wrap">
+          ${artHTML}
+          <span class="genre-pill ${track.genre}">${escapeHtml(pillLabel)}</span>
+          <button type="button" class="play-overlay" data-play="${escapeHtml(track.id)}" aria-label="Tocar prévia de ${escapeHtml(track.title)}">
+            ${playIcon}
+          </button>
+        </div>
+        <div class="card-body">
+          <div>
+            <div class="card-title">${escapeHtml(track.title)}</div>
+            <div class="card-artist">${escapeHtml(track.artist)}${track.year ? ' • ' + escapeHtml(track.year) : ''}</div>
+          </div>
+          <div class="card-tags">
+            <span class="meta-tag">${escapeHtml(track.subgenre)}</span>
+            ${track.vibe ? `<span class="meta-tag">${escapeHtml(track.vibe)}</span>` : ''}
+          </div>
+          <p class="card-why">${escapeHtml(track.whyListen)}</p>
+          <div class="card-footer">
+            <button type="button" class="icon-btn ${isSaved ? 'saved' : ''}" data-save="${escapeHtml(track.id)}">
+              ${isSaved ? '★ Salva' : '☆ Salvar'}
+            </button>
+            <a href="${ytSearchUrl(track)}" target="_blank" rel="noopener noreferrer" class="icon-btn">
+              YouTube ↗
+            </a>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderCatalog() {
+    const list = getFilteredTracks();
+
+    if (state.view === 'saved') {
+      els.heroSection.style.display = 'none';
+      els.controlsBar.style.display = 'none';
+      els.catalogTitle.textContent = 'Minhas Descobertas Salvas';
+      els.catalogSubtitle.textContent = list.length
+        ? `${list.length} ${list.length === 1 ? 'faixa salva' : 'faixas salvas'} no navegador`
+        : 'Nenhuma faixa salva ainda';
+    } else {
+      els.heroSection.style.display = '';
+      els.controlsBar.style.display = '';
+      const genreName = state.genre === 'rock' ? 'Rock' : state.genre === 'rap' ? 'Rap' : 'Rock & Rap';
+      els.catalogTitle.textContent = `Radar de ${genreName}`;
+      els.catalogSubtitle.textContent = `${list.length} ${list.length === 1 ? 'faixa encontrada' : 'faixas selecionadas'}${state.vibe !== 'Todas' ? ' • Vibe: ' + state.vibe : ''}`;
+    }
+
+    if (!list.length) {
+      els.trackGrid.innerHTML = `
+        <div class="empty-state">
+          <p style="font-size: 1rem; color: var(--text); font-weight: 600; margin-bottom: 8px;">
+            ${state.view === 'saved' ? 'Sua lista de descobertas está vazia.' : 'Nenhuma faixa combinou com esse filtro.'}
+          </p>
+          <p>${state.view === 'saved' ? 'Clique em "☆ Salvar" em qualquer música para montar sua playlist.' : 'Tente trocar a vibe ou buscar um artista na barra superior.'}</p>
+        </div>
+      `;
+      return;
+    }
+
+    els.trackGrid.innerHTML = list.map(trackCardHTML).join('');
+  }
+
+  function renderLiveResults() {
+    if (!state.liveQuery) {
+      els.liveSection.hidden = true;
+      return;
+    }
+
+    els.liveSection.hidden = false;
+    els.liveHeading.textContent = `Resultados ao vivo para "${state.liveQuery}"`;
+
+    if (!state.liveResults.length) {
+      els.liveSubtitle.textContent = 'Nenhuma faixa encontrada na busca ao vivo.';
+      els.liveGrid.innerHTML = '<div class="empty-state">Tente outro nome de banda, rapper ou música.</div>';
+      return;
+    }
+
+    els.liveSubtitle.textContent = `${state.liveResults.length} faixas encontradas — clique no play para ouvir a prévia de 30s`;
+    els.liveGrid.innerHTML = state.liveResults.map(trackCardHTML).join('');
+  }
+
+  function renderVibeFilters() {
+    els.vibeFilters.innerHTML = window.DISCOVERY_VIBES.map((vibe) => `
+      <button type="button" class="vibe-chip ${state.vibe === vibe ? 'active' : ''}" data-vibe="${escapeHtml(vibe)}">
+        ${escapeHtml(vibe)}
+      </button>
+    `).join('');
+  }
+
+  function renderQuickChips() {
+    const html = '<span class="quick-label">Busca rápida:</span>' +
+      window.QUICK_SEARCHES.map((q) => `
+        <button type="button" class="chip-quick" data-quick="${escapeHtml(q.query)}">${escapeHtml(q.label)}</button>
+      `).join('');
+    els.quickChips.innerHTML = html;
+  }
+
+  function syncGenreTabs() {
+    document.querySelectorAll('.genre-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.genre === state.genre);
+    });
+  }
+
+  function renderAll() {
+    renderSpotlight();
+    renderLiveResults();
+    renderCatalog();
+  }
+
+  // Busca ao vivo
+  async function runLiveSearch(query) {
+    const clean = query.trim();
+    if (!clean) return;
+
+    state.view = 'explore';
+    els.navExplore.classList.add('active');
+    els.navSaved.classList.remove('active');
+
+    state.liveQuery = clean;
+    els.liveSection.hidden = false;
+    els.liveHeading.textContent = `Buscando "${clean}"...`;
+    els.liveSubtitle.textContent = 'Consultando catálogo musical ao vivo...';
+    els.liveGrid.innerHTML = '<div class="empty-state">Carregando faixas e prévias de áudio...</div>';
+    els.liveSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    try {
+      const raw = await itunesSearch(clean, 12);
+      state.liveResults = raw.map(mapItunesItem);
+      renderLiveResults();
+    } catch (err) {
+      state.liveResults = [];
+      els.liveSubtitle.textContent = 'Não foi possível conectar à busca ao vivo agora.';
+      els.liveGrid.innerHTML = '<div class="empty-state">Verifique sua internet ou continue explorando a curadoria abaixo.</div>';
+      showToast(err.message || 'Erro na busca ao vivo');
+    }
+  }
+
+  // Event listeners
+  els.searchForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runLiveSearch(els.searchInput.value);
+  });
+
+  els.clearLiveBtn.addEventListener('click', () => {
+    state.liveQuery = '';
+    state.liveResults = [];
+    els.searchInput.value = '';
+    renderLiveResults();
+  });
+
+  els.brandHome.addEventListener('click', () => {
+    state.view = 'explore';
+    els.navExplore.classList.add('active');
+    els.navSaved.classList.remove('active');
+    renderAll();
+  });
+
+  els.navExplore.addEventListener('click', () => {
+    state.view = 'explore';
+    els.navExplore.classList.add('active');
+    els.navSaved.classList.remove('active');
+    renderAll();
+  });
+
+  els.navSaved.addEventListener('click', () => {
+    state.view = 'saved';
+    els.navSaved.classList.add('active');
+    els.navExplore.classList.remove('active');
+    renderAll();
+  });
+
+  els.heroSurpriseBtn.addEventListener('click', () => pickSpotlight(true));
+
+  els.heroOnlyRock.addEventListener('click', () => {
+    state.genre = 'rock';
+    syncGenreTabs();
+    pickSpotlight(false);
+    renderCatalog();
+    els.controlsBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  els.heroOnlyRap.addEventListener('click', () => {
+    state.genre = 'rap';
+    syncGenreTabs();
+    pickSpotlight(false);
+    renderCatalog();
+    els.controlsBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  document.querySelectorAll('.genre-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.genre = btn.dataset.genre;
+      syncGenreTabs();
+      renderCatalog();
+      hydrateVisibleCovers();
+    });
+  });
+
+  els.vibeFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vibe]');
+    if (!btn) return;
+    state.vibe = btn.dataset.vibe;
+    renderVibeFilters();
+    renderCatalog();
+  });
+
+  els.quickChips.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-quick]');
+    if (!btn) return;
+    els.searchInput.value = btn.dataset.quick;
+    runLiveSearch(btn.dataset.quick);
+  });
+
+  // Delegação para Play e Salvar em qualquer card / spotlight
+  document.addEventListener('click', (e) => {
+    const playBtn = e.target.closest('[data-play]');
+    if (playBtn) {
+      playOrToggleTrack(playBtn.dataset.play);
+      return;
+    }
+    const saveBtn = e.target.closest('[data-save]');
+    if (saveBtn) {
+      toggleSave(saveBtn.dataset.save);
+    }
+  });
+
+  // Controles do player
+  els.playerPlayBtn.addEventListener('click', () => {
+    if (!state.currentTrack) return;
+    if (audio.paused) {
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  });
+
+  els.volumeSlider.addEventListener('input', (e) => {
+    audio.volume = Number(e.target.value);
+  });
+
+  els.progressTrack.addEventListener('click', (e) => {
+    if (!audio.duration) return;
+    const rect = els.progressTrack.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * audio.duration;
+  });
+
+  // Inicialização
+  persistSaved();
+  renderQuickChips();
+  renderVibeFilters();
+  pickSpotlight(false);
+  renderCatalog();
+  hydrateVisibleCovers();
+})();
