@@ -2437,6 +2437,16 @@
     });
   }
 
+  // No celular, tocar na miniatura/titulo no rodape tambem sobe direto para o palco do videoclipe
+  const playerNowEl = document.querySelector('.player-now');
+  if (playerNowEl) {
+    playerNowEl.addEventListener('click', () => {
+      if (!state.currentTrack) return;
+      els.heroSection.style.display = '';
+      els.spotlightCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+
   els.volumeSlider.addEventListener('input', (e) => {
     const val = Number(e.target.value);
     try {
